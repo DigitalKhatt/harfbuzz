@@ -23,7 +23,7 @@ struct JtstAfterGsub
   bool sanitize (hb_sanitize_context_t *c) const
   {
     TRACE_SANITIZE (this);
-    return_trace (true);
+    return_trace (lookupList.sanitize (c));
   }
 
   protected:  
@@ -39,12 +39,15 @@ struct JtstStep
   bool sanitize (hb_sanitize_context_t *c) const
   {
     TRACE_SANITIZE (this);
-    return_trace (true);
+    return_trace (c->check_struct (this) && lookupList.sanitize (c));
   }
 
   protected:
   HBUINT32 flags;
   JtstLookupList lookupList;
+
+  public:
+  DEFINE_SIZE_MIN (4);
 };
 
 struct JtstSteps : List16OfOffset16To<JtstStep>

@@ -1259,7 +1259,7 @@ hb_ot_justify_line (hb_ot_shape_context_t *c)
 			    : c->font->face->table.JTST->get_shrink_steps ();
     unsigned int stepIndex = 0;
 
-    auto *gsub = c->face->table.GSUB.get_relaxed ();
+    const auto &gsub = *c->face->table.GSUB;
 
     while (stepIndex < steps.len &&
 	   ((isStretch && diff > 0) || (!isStretch && diff < 0)))
@@ -1283,9 +1283,12 @@ hb_ot_justify_line (hb_ot_shape_context_t *c)
 	  hb_glyph_position_t *glyph_pos =
 	      hb_buffer_get_glyph_positions (copy_buffer, &glyph_count);
 
+	  bool ranLookup = false;
 	  for (int j = 0; j < lookupLen; j++)
 	  {
-	    int lookup_index = lookups[j];
+	    unsigned lookup_index = lookups[j];
+	    auto *accel = gsub.get_accel (lookup_index);
+	    if (unlikely (!accel)) continue;
 	    const unsigned int table_index = 0u;
 
 	    OT::hb_ot_apply_context_t ac (table_index, c->font, c->buffer);
@@ -1297,22 +1300,15 @@ hb_ot_justify_line (hb_ot_shape_context_t *c)
 	    ac.set_auto_zwj (1, false);
 	    ac.set_auto_zwnj (1, false);
 
-	    needPosition = true;
-
-	    auto *tt = gsub->get_accel (lookup_index);
-
-
-	    // auto ret = tt && tt->apply (&ac, l.get_subtable_count (), false);
-
-	    hb_ot_layout_substitute_lookup (
-		&ac,
-		c->font->face->table.GSUB->table->get_lookup (lookup_index),
-		*tt);
+	    hb_ot_layout_substitute_lookup (&ac, gsub.table->get_lookup (lookup_index), *accel);
+	    ranLookup = true;
 	  }
 
-	  justContext.justify (diff, c->buffer, glyph_pos);
-
-	  needPosition = true;
+	  if (ranLookup)
+	  {
+	    justContext.justify (diff, c->buffer, glyph_pos);
+	    needPosition = true;
+	  }
 	}
 	else
 	{
@@ -1344,7 +1340,9 @@ hb_ot_justify_line (hb_ot_shape_context_t *c)
     {
       for (int j = 0; j < aftergsubLen; j++)
       {
-	int lookup_index = aftergsubLookups[j];
+	unsigned lookup_index = aftergsubLookups[j];
+	auto *accel = gsub.get_accel (lookup_index);
+	if (unlikely (!accel)) continue;
 	const unsigned int table_index = 0u;
 
 	OT::hb_ot_apply_context_t ac (table_index, c->font, c->buffer);
@@ -1355,11 +1353,7 @@ hb_ot_justify_line (hb_ot_shape_context_t *c)
 	ac.set_auto_zwj (1, false);
 	ac.set_auto_zwnj (1, false);
 
-	auto *tt = gsub->get_accel (lookup_index);
-
-	hb_ot_layout_substitute_lookup (
-	    &ac, c->font->face->table.GSUB->table->get_lookup (lookup_index),
-	    *tt);
+	hb_ot_layout_substitute_lookup (&ac, gsub.table->get_lookup (lookup_index), *accel);
       }
       hb_ot_position (c);
     }
