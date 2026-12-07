@@ -1283,6 +1283,7 @@ hb_ot_justify_line (hb_ot_shape_context_t *c)
 	  hb_glyph_position_t *glyph_pos =
 	      hb_buffer_get_glyph_positions (copy_buffer, &glyph_count);
 
+	  bool ranLookup = false;
 	  for (int j = 0; j < lookupLen; j++)
 	  {
 	    unsigned lookup_index = lookups[j];
@@ -1299,14 +1300,15 @@ hb_ot_justify_line (hb_ot_shape_context_t *c)
 	    ac.set_auto_zwj (1, false);
 	    ac.set_auto_zwnj (1, false);
 
-	    needPosition = true;
-
 	    hb_ot_layout_substitute_lookup (&ac, gsub.table->get_lookup (lookup_index), *accel);
+	    ranLookup = true;
 	  }
 
-	  justContext.justify (diff, c->buffer, glyph_pos);
-
-	  needPosition = true;
+	  if (ranLookup)
+	  {
+	    justContext.justify (diff, c->buffer, glyph_pos);
+	    needPosition = true;
+	  }
 	}
 	else
 	{
