@@ -43,6 +43,51 @@
  * hb_font_funcs_t
  */
 
+/* Added for VisualMetaFont */
+
+typedef struct hb_cursive_anchor_context_t
+{
+  enum Type { entry, exit, mark, base, pair, single };
+  hb_codepoint_t glyph_id;
+  hb_codepoint_t base_glyph_id;
+  uint32_t instance_id = 0;
+  uint32_t instance_id2 = 0;
+  unsigned int lookup_index;
+  unsigned int subtable_index;
+  Type type;
+  void* data;
+  unsigned value_format = 0;
+} hb_cursive_anchor_context_t;
+
+typedef hb_bool_t (*hb_font_get_cursive_anchor_func_t) (
+    hb_font_t *font,
+    void *font_data,
+    hb_cursive_anchor_context_t *context,
+    hb_position_t *x,
+    hb_position_t *y,
+    void *user_data);
+
+namespace OT {
+struct hb_ot_apply_context_t;
+}
+
+typedef hb_bool_t (*hb_font_get_apply_lookup_func_t) (
+    hb_font_t *font,
+    void *font_data,
+    OT::hb_ot_apply_context_t *c,
+    void *user_data);
+
+HB_EXTERN void
+hb_font_funcs_set_apply_lookup_func (hb_font_funcs_t *ffuncs,
+				     hb_font_get_apply_lookup_func_t func,
+				     void *user_data,
+				     hb_destroy_func_t destroy);
+HB_EXTERN void
+hb_font_funcs_set_cursive_anchor_func (hb_font_funcs_t *ffuncs,
+				       hb_font_get_cursive_anchor_func_t func,
+				       void *user_data,
+				       hb_destroy_func_t destroy);
+
 #define HB_FONT_FUNCS_IMPLEMENT_CALLBACKS \
   HB_FONT_FUNC_IMPLEMENT (get_,font_h_extents) \
   HB_FONT_FUNC_IMPLEMENT (get_,font_v_extents) \
@@ -65,6 +110,9 @@
   HB_FONT_FUNC_IMPLEMENT (get_,glyph_from_name) \
   HB_FONT_FUNC_IMPLEMENT (,draw_glyph_or_fail) \
   HB_FONT_FUNC_IMPLEMENT (,paint_glyph_or_fail) \
+  HB_FONT_FUNC_IMPLEMENT (get_, cursive_anchor) \
+  HB_FONT_FUNC_IMPLEMENT (get_, substitution) \
+  HB_FONT_FUNC_IMPLEMENT (get_, apply_lookup) \
   /* ^--- Add new callbacks here */
 
 struct hb_font_funcs_t
@@ -111,6 +159,54 @@ DECLARE_NULL_INSTANCE (hb_font_funcs_t);
 struct hb_font_t
 {
   hb_object_header_t header;
+
+  bool has_instance_func () const {
+    for (auto *owner = this; owner; owner = owner->parent)
+      if (owner->instance_callback) return true;
+    return false;
+  }
+
+  bool access_instance (hb_glyph_instance_operation_t operation, hb_glyph_info_t &info, void *payload) {
+    for (auto *owner = this; owner; owner = owner->parent)
+      if (owner->instance_callback)
+        return owner->instance_callback (this, operation, &info, payload, owner->instance_data);
+    return false;
+  }
+  hb_glyph_tatweels_t glyph_tatweels (const hb_glyph_info_t &info) {
+    hb_glyph_tatweels_t value{};
+    // ID zero is neutral in every client store; no callback/parent search needed.
+    if (!info.instance_id) return value;
+    access_instance (HB_INSTANCE_READ_TATWEELS, const_cast<hb_glyph_info_t &>(info), &value);
+    return value;
+  }
+  bool set_glyph_tatweels (hb_glyph_info_t &info, double left, double right) {
+    hb_glyph_tatweels_t value{left, right};
+    return access_instance (HB_INSTANCE_WRITE_TATWEELS, info, &value);
+  }
+  bool add_glyph_tatweels (hb_glyph_info_t &info, double left, double right) {
+    auto value = glyph_tatweels (info);
+    return set_glyph_tatweels (info, value.left + left, value.right + right);
+  }
+  bool adjust_glyph_parameters (hb_glyph_info_t &info,
+				const hb_glyph_parameter_adjustment_t *adjustments,
+				unsigned count) {
+    hb_glyph_parameter_adjustments_t value{count, adjustments};
+    return access_instance (HB_INSTANCE_ADJUST_PARAMETERS, info, &value);
+  }
+  hb_glyph_provenance_t glyph_positioning (const hb_glyph_info_t &info) {
+    hb_glyph_provenance_t value{};
+    if (!info.instance_id) return value;
+    access_instance (HB_INSTANCE_READ_POSITIONING, const_cast<hb_glyph_info_t &>(info), &value);
+    return value;
+  }
+  void record_glyph_positioning (hb_glyph_info_t &info,
+                                unsigned lookup, unsigned subtable, hb_codepoint_t base) {
+    hb_glyph_provenance_t value{lookup, subtable, base};
+    access_instance (HB_INSTANCE_WRITE_POSITIONING, info, &value);
+  }
+  void clear_glyph_positioning (hb_glyph_info_t &info) {
+    if (info.instance_id) access_instance (HB_INSTANCE_CLEAR_POSITIONING, info, nullptr);
+  }
   hb_atomic_t<unsigned> serial;
   hb_atomic_t<unsigned> serial_coords;
 
@@ -153,6 +249,11 @@ struct hb_font_t
   hb_destroy_func_t  destroy;
 
   hb_shaper_object_dataset_t<hb_font_t> data; /* Various shaper data. */
+
+  // Internal, layout-local bridge. Custom parameter actions require a client.
+  hb_font_instance_func_t instance_callback;
+  void *instance_data;
+  bool use_native_positioning;  // The provider evaluates anchors and adjustments at native coordinates.
 
 
   /* Convert from font-space to user-space */
@@ -794,6 +895,33 @@ struct hb_font_t
     return ret;
 #endif
     return false;
+  }
+
+  // VisualMetaFont
+  hb_bool_t get_cursive_anchor (hb_cursive_anchor_context_t *context,
+				hb_position_t *x,
+				hb_position_t *y)
+  {
+
+    return klass->get.f.cursive_anchor (
+	this, user_data, context, x, y,
+	!klass->user_data ? nullptr : klass->user_data->cursive_anchor);
+  }
+
+  // VisualMetaFont
+  hb_bool_t get_substitution (hb_substitution_context_t *context)
+  {
+
+    return klass->get.f.substitution (
+	this, user_data, context,
+	!klass->user_data ? nullptr : klass->user_data->substitution);
+  }
+
+  hb_bool_t get_apply_lookup (OT::hb_ot_apply_context_t *c)
+  {
+
+    return klass->get.f.apply_lookup (this, user_data, c,
+	!klass->user_data ? nullptr : klass->user_data->apply_lookup);
   }
 
   /* A bit higher-level, and with fallback */

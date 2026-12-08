@@ -118,8 +118,10 @@ apply_cursive_attachment (hb_ot_apply_context_t *c,
 
   buffer->unsafe_to_break (i, j + 1);
   float entry_x, entry_y, exit_x, exit_y;
-  exit_anchor.get_anchor (c, buffer->info[i].codepoint, &exit_x, &exit_y);
-  entry_anchor.get_anchor (c, buffer->info[j].codepoint, &entry_x, &entry_y);
+  exit_anchor.get_instance_anchor (c, buffer->info[i], hb_cursive_anchor_context_t::exit,
+                                  buffer->info[i].codepoint, 0, &exit_x, &exit_y);
+  entry_anchor.get_instance_anchor (c, buffer->info[j], hb_cursive_anchor_context_t::entry,
+                                  buffer->info[j].codepoint, 0, &entry_x, &entry_y);
 
   hb_glyph_position_t *pos = buffer->pos;
 
@@ -194,6 +196,7 @@ apply_cursive_attachment (hb_ot_apply_context_t *c,
     goto overflow;
   }
   pos[child].attach_type() = ATTACH_TYPE_CURSIVE;
+  c->font->record_glyph_positioning (buffer->info[j], c->lookup_index, c->subtable_index, buffer->info[i].codepoint);
   buffer->scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT;
   if (likely (HB_DIRECTION_IS_HORIZONTAL (c->direction)))
     pos[child].y_offset = y_offset;

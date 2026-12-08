@@ -70,7 +70,7 @@ struct SinglePosFormat1_3 : ValueBase
 			  c->buffer->idx);
     }
 
-    valueFormat.apply_value (c, this, values, buffer->cur_pos());
+    valueFormat.apply_value (c, this, values, buffer->cur_pos(), &buffer->cur());
 
     if (HB_BUFFER_MESSAGE_MORE && c->buffer->messaging ())
     {

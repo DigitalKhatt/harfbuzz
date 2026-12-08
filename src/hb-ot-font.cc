@@ -501,6 +501,45 @@ hb_ot_get_glyph_h_advances (hb_font_t* font, void* font_data,
 #endif
 }
 
+#if !defined(HB_NO_VAR) && !defined(HB_NO_JUSTIFICATION)
+/* Split at per-glyph HVAR coordinates. All other runs use the upstream
+ * advance caches, which are keyed by the coordinates of the font. */
+static void
+hb_ot_get_instance_h_advances (hb_font_t *font, void *font_data, unsigned count,
+                               const hb_codepoint_t *glyphs, unsigned glyph_stride,
+                               hb_position_t *advances, unsigned advance_stride, void *user_data)
+{
+  const auto &hmtx = *static_cast<const hb_ot_font_t *> (font_data)->ot_face->hmtx;
+  if (glyph_stride != sizeof (hb_glyph_info_t) || !font->has_instance_func () || !hmtx.var_table->has_data ())
+  {
+    hb_ot_get_glyph_h_advances (font, font_data, count, glyphs, glyph_stride, advances, advance_stride, user_data);
+    return;
+  }
+
+  auto normal = [&] (unsigned start, unsigned length) {
+    if (length)
+      hb_ot_get_glyph_h_advances (font, font_data, length,
+          &StructAtOffsetUnaligned<const hb_codepoint_t> (glyphs, start * glyph_stride), glyph_stride,
+          &StructAtOffsetUnaligned<hb_position_t> (advances, start * advance_stride), advance_stride, user_data);
+  };
+  unsigned start = 0;
+  for (unsigned i = 0; i < count; i++)
+  {
+    const auto &info = StructAtOffsetUnaligned<const hb_glyph_info_t> (glyphs, i * glyph_stride);
+    auto axes = font->glyph_tatweels (info);
+    if (!axes.left && !axes.right) continue;
+    normal (start, i - start);
+    start = i + 1;
+    const int coords[] = {(int) roundf (axes.left * 16384.0), (int) roundf (axes.right * 16384.0)};
+    unsigned base = hmtx.get_advance_without_var_unscaled (info.codepoint);
+    float delta = hmtx.var_table->get_advance_delta_unscaled (info.codepoint, coords, 2, nullptr);
+    StructAtOffsetUnaligned<hb_position_t> (advances, i * advance_stride) =
+        font->em_scale_x (hb_clamp_to<unsigned> (base + roundf (delta)));
+  }
+  normal (start, count - start);
+}
+#endif
+
 #ifndef HB_NO_VERTICAL
 static void
 hb_ot_get_glyph_v_advances (hb_font_t* font, void* font_data,
@@ -983,7 +1022,11 @@ static struct hb_ot_font_funcs_lazy_loader_t : hb_font_funcs_lazy_loader_t<hb_ot
     hb_font_funcs_set_variation_glyph_func (funcs, hb_ot_get_variation_glyph, nullptr, nullptr);
 
     hb_font_funcs_set_font_h_extents_func (funcs, hb_ot_get_font_h_extents, nullptr, nullptr);
-    hb_font_funcs_set_glyph_h_advances_func (funcs, hb_ot_get_glyph_h_advances, nullptr, nullptr);
+  #if !defined(HB_NO_VAR) && !defined(HB_NO_JUSTIFICATION)
+  hb_font_funcs_set_glyph_h_advances_func (funcs, hb_ot_get_instance_h_advances, nullptr, nullptr);
+#else
+  hb_font_funcs_set_glyph_h_advances_func (funcs, hb_ot_get_glyph_h_advances, nullptr, nullptr);
+#endif
 
 #ifndef HB_NO_VERTICAL
     hb_font_funcs_set_font_v_extents_func (funcs, hb_ot_get_font_v_extents, nullptr, nullptr);

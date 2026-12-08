@@ -10,6 +10,7 @@ enum attach_type_t {
 
   /* Each attachment should be either a mark or a cursive; can't be both. */
   ATTACH_TYPE_MARK      = 0X01,
+  ATTACH_TYPE_LATE_CROSS_OFFSET = 0x04,
   ATTACH_TYPE_CURSIVE   = 0X02,
 };
 

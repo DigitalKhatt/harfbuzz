@@ -30,6 +30,7 @@
 
 #include "hb-shaper.hh"
 #include "hb-shape-plan.hh"
+#include "hb-ot-shape-justify.hh"
 #include "hb-buffer.hh"
 #include "hb-font.hh"
 #include "hb-machinery.hh"
@@ -193,9 +194,6 @@ hb_shape (hb_font_t           *font,
 }
 
 
-#ifdef HB_EXPERIMENTAL_API
-#ifndef HB_NO_VAR
-
 static float
 buffer_advance (hb_buffer_t *buffer)
 {
@@ -211,6 +209,7 @@ buffer_advance (hb_buffer_t *buffer)
   return a;
 }
 
+#ifndef HB_NO_VAR
 static void
 reset_buffer (hb_buffer_t *buffer,
 	      hb_array_t<const hb_glyph_info_t> text)
@@ -221,6 +220,7 @@ reset_buffer (hb_buffer_t *buffer,
   hb_memcpy (buffer->info, text.arrayZ, text.length * sizeof (buffer->info[0]));
   hb_buffer_set_content_type (buffer, HB_BUFFER_CONTENT_TYPE_UNICODE);
 }
+#endif
 
 /**
  * hb_shape_justify:
@@ -265,10 +265,21 @@ hb_shape_justify (hb_font_t          *font,
 		  hb_tag_t           *var_tag, /* OUT */
 		  float              *var_value /* OUT */)
 {
+#if !defined(HB_NO_JUSTIFICATION) && !defined(HB_NO_OT_SHAPE)
+  hb_bool_t result;
+  if (_hb_ot_try_shape_justify (font, buffer, features, num_features, shaper_list,
+                                {min_target_advance, max_target_advance}, &result))
+  {
+    *var_tag = HB_TAG_NONE;
+    *var_value = 0;
+    if (result) *advance = buffer_advance (buffer);
+    return result;
+  }
+#endif
   // TODO Negative font scales?
 
   /* If default advance already matches target, nothing to do. Shape and return. */
-  if (min_target_advance <= *advance && *advance <= max_target_advance)
+  if (*advance && min_target_advance <= *advance && *advance <= max_target_advance)
   {
     *var_tag = HB_TAG_NONE;
     *var_value = 0.0f;
@@ -277,6 +288,7 @@ hb_shape_justify (hb_font_t          *font,
 			  shaper_list);
   }
 
+#ifndef HB_NO_VAR
   hb_face_t *face = font->face;
 
   /* Choose variation tag to use for justification. */
@@ -434,9 +446,13 @@ hb_shape_justify (hb_font_t          *font,
   *advance = (float) y;
 
   return true;
+#else
+  *var_tag = HB_TAG_NONE;
+  *var_value = 0;
+  if (!hb_shape_full (font, buffer, features, num_features, shaper_list)) return false;
+  *advance = buffer_advance (buffer);
+  return true;
+#endif
 }
-#endif
-#endif
 
-
-#endif
+#endif /* HB_NO_SHAPER */

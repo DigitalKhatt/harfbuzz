@@ -165,6 +165,7 @@ hb_base_sources = files(
   'OT/Layout/GSUB/AlternateSubst.hh',
   'OT/Layout/GSUB/ChainContextSubst.hh',
   'OT/Layout/GSUB/Common.hh',
+  'OT/Layout/GSUB/ComplexChainSubst.hh',
   'OT/Layout/GSUB/ContextSubst.hh',
   'OT/Layout/GSUB/ExtensionSubst.hh',
   'OT/Layout/GSUB/GSUB.hh',
@@ -189,6 +190,7 @@ hb_base_sources = files(
   'hb-ot-layout-gsubgpos.hh',
   'hb-ot-layout-jstf-table.hh',
   'hb-ot-layout.cc',
+  'hb-ot-layout-complex.cc',
   'hb-ot-layout.hh',
   'hb-ot-map.cc',
   'hb-ot-map.hh',
@@ -235,6 +237,8 @@ hb_base_sources = files(
   'hb-ot-shape-fallback.hh',
   'hb-ot-shape-normalize.cc',
   'hb-ot-shape-normalize.hh',
+  'hb-ot-shape-justify.cc',
+  'hb-ot-shape-justify.hh',
   'hb-ot-shape.cc',
   'hb-ot-shape.hh',
   'hb-ot-stat-table.hh',
@@ -276,6 +280,10 @@ hb_base_sources = files(
   'hb-vector.hh',
   'hb-vector-draw.hh',
   'hb.hh',
+  'hb-ot-layout-fsm.hh',
+  'hb-ot-layout-jtst-table.hh',
+  'hb-ot-layout-jtst-context.hh',
+  'hb-ot-layout-jtst-context.cc',
 )
 
 hb_base_ragel_generated_sources = files(

@@ -39,9 +39,12 @@ struct hb_ot_shape_plan_t;
 
 static const hb_tag_t table_tags[2] = {HB_OT_TAG_GSUB, HB_OT_TAG_GPOS};
 
+namespace OT { class JustificationContext; }
+
 struct hb_ot_map_t
 {
   friend struct hb_ot_map_builder_t;
+  friend class OT::JustificationContext;
 
   public:
 

@@ -809,6 +809,44 @@ hb_font_paint_glyph_or_fail_default (hb_font_t *font,
   return ret;
 }
 
+/* Added for VisualMetaFont */
+#define hb_font_get_cursive_anchor_nil hb_font_get_cursive_anchor_default
+static hb_bool_t
+hb_font_get_cursive_anchor_default (hb_font_t *font,
+				    void *font_data,
+				    hb_cursive_anchor_context_t *context,
+				    hb_position_t *x,
+				    hb_position_t *y,
+				    void *user_data)
+{
+  *x = 0;
+  *y = 0;
+
+  return false;
+}
+
+#define hb_font_get_substitution_nil hb_font_get_substitution_default
+static hb_bool_t
+hb_font_get_substitution_default (hb_font_t *font,
+				  void *font_data,
+				  hb_substitution_context_t *context,
+				  void *user_data)
+{
+
+  return false;
+}
+
+#define hb_font_get_apply_lookup_nil hb_font_get_apply_lookup_default
+static hb_bool_t
+hb_font_get_apply_lookup_default (hb_font_t *font,
+				  void *font_data,
+				  OT::hb_ot_apply_context_t *c,
+				  void *user_data)
+{
+
+  return false;
+}
+
 DEFINE_NULL_INSTANCE (hb_font_funcs_t) =
 {
   HB_OBJECT_HEADER_STATIC,
@@ -2205,6 +2243,21 @@ _hb_font_adopt_var_coords (hb_font_t *font,
   font->serial_coords = font->serial;
 }
 
+void
+hb_font_set_instance_func (hb_font_t *font, hb_font_instance_func_t func, void *user_data)
+{
+  if (hb_object_is_immutable (font)) return;
+  font->instance_callback = func;
+  font->instance_data = user_data;
+}
+
+hb_bool_t
+hb_font_access_instance (hb_font_t *font, hb_glyph_instance_operation_t operation,
+                         hb_glyph_info_t *info, void *payload)
+{
+  return info && font->access_instance (operation, *info, payload);
+}
+
 /**
  * hb_font_create_sub_font:
  * @parent: The parent font object
@@ -2229,6 +2282,7 @@ hb_font_create_sub_font (hb_font_t *parent)
 
   font->parent = hb_font_reference (parent);
 
+  font->use_native_positioning = parent->use_native_positioning;
   font->x_scale = parent->x_scale;
   font->y_scale = parent->y_scale;
   font->x_embolden = parent->x_embolden;

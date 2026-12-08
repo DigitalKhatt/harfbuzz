@@ -34,8 +34,7 @@
 #include "hb-unicode.hh"
 #include "hb-set-digest.hh"
 
-
-static_assert ((sizeof (hb_glyph_info_t) == 20), "");
+static_assert (sizeof (hb_glyph_info_t) == 24, "glyph info includes a DigitalKhatt instance ID");
 static_assert ((sizeof (hb_glyph_info_t) == sizeof (hb_glyph_position_t)), "");
 
 HB_MARK_AS_FLAG_T (hb_glyph_flags_t);
@@ -124,6 +123,11 @@ struct hb_buffer_t
   int max_ops; /* Maximum allowed operations. */
   /* The bits here reflect current allocations of the bytes in glyph_info_t's var1 and var2. */
 
+
+  /* Application callback; deliberately independent of diagnostic messaging. */
+  hb_buffer_post_gsub_func_t post_gsub_func;
+  void *post_gsub_data;
+  hb_destroy_func_t post_gsub_destroy;
 
   /*
    * Messaging callback

@@ -871,16 +871,14 @@ struct hb_depend_context_t :
 
 template <typename set_t>
 struct hb_collect_coverage_context_t :
-       hb_dispatch_context_t<hb_collect_coverage_context_t<set_t>, const Coverage &>
+       hb_dispatch_context_t<hb_collect_coverage_context_t<set_t>>
 {
-  typedef const Coverage &return_t; // Stoopid that we have to dupe this here.
+  static hb_empty_t default_return_value () { return {}; }
   template <typename T>
-  return_t dispatch (const T &obj) { return obj.get_coverage (); }
-  static return_t default_return_value () { return Null (Coverage); }
-  bool stop_sublookup_iteration (return_t r) const
+  hb_empty_t dispatch (const T &obj)
   {
-    r.collect_coverage (set);
-    return false;
+    obj.get_coverage ().collect_coverage (set);
+    return hb_empty_t ();
   }
 
   hb_collect_coverage_context_t (set_t *set_) :
@@ -888,6 +886,8 @@ struct hb_collect_coverage_context_t :
 
   set_t *set;
 };
+
+class JustificationContext;
 
 struct matcher_t
 {
@@ -1268,6 +1268,10 @@ struct hb_ot_apply_context_t :
 
   hb_direction_t direction;
   hb_mask_t lookup_mask = 1;
+#if !defined(HB_NO_JUSTIFICATION) && !defined(HB_NO_OT_SHAPE)
+  JustificationContext *justifier = nullptr;
+#endif
+  unsigned int subtable_index = 0;
   unsigned int lookup_index = (unsigned) -1;
   unsigned int lookup_props = 0;
   unsigned int nesting_level_left = HB_MAX_NESTING_LEVEL;
@@ -1643,6 +1647,7 @@ struct hb_accelerate_subtables_context_t :
     hb_cache_func_t cache_func;
     void *external_cache;
 #endif
+    unsigned subtable_index;
     hb_set_digest_t digest;
   };
 
@@ -1658,6 +1663,11 @@ struct hb_accelerate_subtables_context_t :
   auto external_cache_create (const T &obj, hb_priority<0>) HB_AUTO_RETURN ( nullptr )
 #endif
 
+  // Unrecognized formats have no accelerator entry, but still occupy a
+  // subtable index in the font used by the positioning callbacks.
+  unsigned subtable_index = 0;
+  bool stop_sublookup_iteration (return_t) { ++subtable_index; return false; }
+
   /* Dispatch interface. */
   template <typename T>
   return_t dispatch (const T &obj)
@@ -1671,6 +1681,7 @@ struct hb_accelerate_subtables_context_t :
 #endif
 
     hb_applicable_t *entry = &array[i++];
+    entry->subtable_index = subtable_index;
 
     entry->init (obj,
 		 apply_to<T>
@@ -6505,6 +6516,7 @@ struct hb_ot_layout_lookup_accelerator_t
   {
     if (count == 1)
     {
+      c->subtable_index = subtables[0].subtable_index;
       /* The accelerator digest is the union of the subtable digests, so
        * for a single subtable it equals that subtable's digest, which the
        * caller has already tested; skip the redundant retest. Zeroed
@@ -6523,6 +6535,7 @@ struct hb_ot_layout_lookup_accelerator_t
       for (const auto &subtable : hb_iter (subtables, count))
       {
         if (!subtable.digest.may_have (c->buffer->cur().codepoint)) continue;
+        c->subtable_index = subtable.subtable_index;
         if (subtable.apply_cached_no_digest (c)) return true;
         if (unlikely (!c->buffer->successful)) return false;
       }
@@ -6533,6 +6546,7 @@ struct hb_ot_layout_lookup_accelerator_t
       for (const auto &subtable : hb_iter (subtables, count))
       {
         if (!subtable.digest.may_have (c->buffer->cur().codepoint)) continue;
+        c->subtable_index = subtable.subtable_index;
         if (subtable.apply_no_digest (c)) return true;
         if (unlikely (!c->buffer->successful)) return false;
       }

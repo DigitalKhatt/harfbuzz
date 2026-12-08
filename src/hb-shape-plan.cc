@@ -429,7 +429,8 @@ _hb_shape_plan_execute_internal (hb_shape_plan_t    *shape_plan,
 
   assert (!hb_object_is_immutable (buffer));
 
-  buffer->assert_unicode ();
+  // DigitalKhatt callers also pass buffers with pre-mapped glyphs.
+  if (buffer->content_type != HB_BUFFER_CONTENT_TYPE_GLYPHS) buffer->assert_unicode ();
 
   if (unlikely (!hb_object_is_valid (shape_plan)))
     return false;

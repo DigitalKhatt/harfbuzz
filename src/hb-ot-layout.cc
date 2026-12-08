@@ -2025,6 +2025,14 @@ apply_backward (OT::hb_ot_apply_context_t *c,
   return ret;
 }
 
+static inline const OT::SubstLookup *
+complex_chain_lookup (const OT::SubstLookup &lookup)
+{
+  return lookup.effective_type () == OT::SubstLookup::SubTable::ComplexChain ? &lookup : nullptr;
+}
+static inline const OT::SubstLookup *
+complex_chain_lookup (const OT::PosLookup &) { return nullptr; }
+
 template <typename Proxy>
 static inline bool
 apply_string (OT::hb_ot_apply_context_t *c,
@@ -2052,6 +2060,20 @@ apply_string (OT::hb_ot_apply_context_t *c,
   bool ret = false;
 
   c->set_lookup_props (lookup.get_props ());
+
+  if (const auto *complex = complex_chain_lookup (lookup))
+  {
+    // Each draft subtable executes a complete pass over the previous result.
+    for (unsigned i = 0; i < complex->get_subtable_count () && buffer->successful; i++)
+    {
+      buffer->clear_output ();
+      buffer->idx = 0;
+      c->subtable_index = i;
+      ret |= complex->complex_chain (i).dispatch (c);
+      buffer->sync ();
+    }
+    return ret;
+  }
 
   if (likely (!lookup.is_reverse ()))
   {
@@ -2149,6 +2171,11 @@ void hb_ot_map_t::substitute (const hb_ot_shape_plan_t *plan, hb_font_t *font, h
   if (buffer->messaging () &&
       !buffer->message (font, "start table GSUB script tag '%s'", tag)) return;
   apply (proxy, plan, font, buffer);
+  if (buffer->post_gsub_func)
+  {
+    buffer->post_gsub_func (buffer, font, buffer->post_gsub_data);
+    buffer->update_digest ();
+  }
   if (buffer->messaging ())
     (void) buffer->message (font, "end table GSUB script tag '%s'", tag);
 }

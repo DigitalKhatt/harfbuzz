@@ -106,9 +106,9 @@ propagate_attachment_offsets (hb_buffer_t *buffer,
   }
   else /*if (type & GPOS_impl::ATTACH_TYPE_MARK)*/
   {
-    if (HB_DIRECTION_IS_HORIZONTAL (direction))
+    if ((type & GPOS_impl::ATTACH_TYPE_LATE_CROSS_OFFSET) || HB_DIRECTION_IS_HORIZONTAL (direction))
       pos[i].x_offset = hb_saturate_add (pos[i].x_offset, pos[j].x_offset);
-    else
+    if ((type & GPOS_impl::ATTACH_TYPE_LATE_CROSS_OFFSET) || !HB_DIRECTION_IS_HORIZONTAL (direction))
       pos[i].y_offset = hb_saturate_add (pos[i].y_offset, pos[j].y_offset);
 
     // i is the position of the mark; j is the base.
@@ -160,7 +160,10 @@ GPOS::position_start (hb_font_t *font HB_UNUSED, hb_buffer_t *buffer)
 {
   unsigned int count = buffer->len;
   for (unsigned int i = 0; i < count; i++)
+  {
+    font->clear_glyph_positioning (buffer->info[i]);
     buffer->pos[i].attach_chain() = buffer->pos[i].attach_type() = 0;
+  }
 }
 
 void

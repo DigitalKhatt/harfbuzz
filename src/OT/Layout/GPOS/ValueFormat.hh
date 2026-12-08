@@ -91,7 +91,8 @@ struct ValueFormat : HBUINT16
   bool apply_pair_value (hb_ot_apply_context_t *c,
                          const ValueBase *base,
                          const Value *values,
-                         hb_glyph_position_t &glyph_pos) const
+                         hb_glyph_position_t &glyph_pos,
+                         hb_glyph_info_t *info) const
   {
     if ((unsigned) *this == xAdvance)
     {
@@ -101,15 +102,19 @@ struct ValueFormat : HBUINT16
 #endif
         glyph_pos.x_advance = hb_saturate_add (glyph_pos.x_advance,
             c->font->em_scale_x (get_short (values, &ret)));
+      if (info)
+        c->font->record_glyph_positioning (*info, c->lookup_index, c->subtable_index,
+                                           c->font->glyph_positioning (*info).base_codepoint);
       return ret;
     }
-    return apply_value (c, base, values, glyph_pos);
+    return apply_value (c, base, values, glyph_pos, info);
   }
 
   bool apply_value (hb_ot_apply_context_t *c,
                     const ValueBase       *base,
                     const Value           *values,
-                    hb_glyph_position_t   &glyph_pos) const
+                    hb_glyph_position_t   &glyph_pos,
+                    hb_glyph_info_t       *glyph_info = nullptr) const
   {
     bool ret = false;
     unsigned int format = *this;
@@ -139,6 +144,14 @@ struct ValueFormat : HBUINT16
 	glyph_pos.y_advance = hb_saturate_sub (glyph_pos.y_advance, font->em_scale_y (get_short (values, &ret)));
       values++;
     }
+
+    // VisualMetaFont
+    if (glyph_info) {
+      const auto previous = font->glyph_positioning (*glyph_info);
+      font->record_glyph_positioning (*glyph_info, c->lookup_index, c->subtable_index, previous.base_codepoint);
+    }
+    // Standalone queries and temporary kerning values have no instance; only
+    // their numeric positioning result is returned.
 
     if (!has_device ()) return ret;
 

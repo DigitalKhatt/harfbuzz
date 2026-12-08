@@ -446,27 +446,13 @@ _hb_ot_shaper_font_data_destroy (hb_ot_font_data_t *data)
  * shaper
  */
 
-struct hb_ot_shape_context_t
-{
-  hb_ot_shape_plan_t *plan;
-  hb_font_t *font;
-  hb_face_t *face;
-  hb_buffer_t  *buffer;
-  const hb_feature_t *user_features;
-  unsigned int        num_user_features;
-
-  /* Transient stuff */
-  hb_direction_t target_direction;
-};
-
-
 
 /* Main shaper */
 
 
 /* Prepare */
 
-static void
+void
 hb_set_unicode_props (hb_buffer_t *buffer,
 		      hb_mask_t    global_mask)
 {
@@ -547,7 +533,7 @@ hb_set_unicode_props (hb_buffer_t *buffer,
   }
 }
 
-static void
+void
 hb_insert_dotted_circle (hb_buffer_t *buffer, hb_font_t *font)
 {
   if (unlikely (buffer->flags & HB_BUFFER_FLAG_DO_NOT_INSERT_DOTTED_CIRCLE))
@@ -576,7 +562,7 @@ hb_insert_dotted_circle (hb_buffer_t *buffer, hb_font_t *font)
   buffer->sync ();
 }
 
-static void
+void
 hb_form_clusters (hb_buffer_t *buffer)
 {
   if (!(buffer->scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_CONTINUATIONS))
@@ -586,7 +572,7 @@ hb_form_clusters (hb_buffer_t *buffer)
     buffer->merge_grapheme_clusters (start, end);
 }
 
-static void
+void
 hb_ensure_native_direction (hb_buffer_t *buffer)
 {
   hb_direction_t direction = buffer->props.direction;
@@ -934,7 +920,7 @@ hb_ot_substitute_plan (const hb_ot_shape_context_t *c)
   }
 }
 
-static inline void
+void
 hb_ot_substitute_pre (const hb_ot_shape_context_t *c)
 {
   hb_ot_substitute_default (c);
@@ -949,7 +935,7 @@ hb_ot_substitute_pre (const hb_ot_shape_context_t *c)
 #endif
 }
 
-static inline void
+void
 hb_ot_substitute_post (const hb_ot_shape_context_t *c)
 {
 #ifndef HB_NO_AAT_SHAPE
@@ -1000,7 +986,7 @@ zero_mark_widths_by_gdef (hb_buffer_t *buffer, bool adjust_offsets)
     }
 }
 
-static inline void
+void
 hb_ot_position_default (const hb_ot_shape_context_t *c)
 {
   hb_direction_t direction = c->buffer->props.direction;
@@ -1027,7 +1013,7 @@ hb_ot_position_default (const hb_ot_shape_context_t *c)
     _hb_ot_shape_fallback_spaces (c->plan, c->font, c->buffer);
 }
 
-static inline void
+void
 hb_ot_position_plan (const hb_ot_shape_context_t *c)
 {
   /* If the font has no GPOS and direction is forward, then when
@@ -1107,7 +1093,7 @@ hb_ot_position (const hb_ot_shape_context_t *c)
   _hb_buffer_deallocate_gsubgpos_vars (c->buffer);
 }
 
-static inline void
+void
 hb_propagate_flags (hb_buffer_t *buffer)
 {
   /* Propagate cluster-level glyph flags to be the same on all cluster glyphs.

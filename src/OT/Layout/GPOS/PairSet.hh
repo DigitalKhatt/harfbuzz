@@ -176,6 +176,11 @@ struct PairSet : ValueBase
                                                 record_size);
     if (record)
     {
+      const HBUINT16 *values = &record->values[0];
+#ifndef HB_NO_JUSTIFICATION
+      HBUINT16 callback_values[32];
+#endif
+
       if (HB_BUFFER_MESSAGE_MORE && c->buffer->messaging ())
       {
 	c->buffer->message (c->font,
@@ -183,8 +188,38 @@ struct PairSet : ValueBase
 			    c->buffer->idx, pos);
       }
 
-      bool applied_first = len1 && valueFormats[0].apply_pair_value (c, this, &record->values[0], buffer->cur_pos());
-      bool applied_second = len2 && valueFormats[1].apply_value (c, this, &record->values[len1], buffer->pos[pos]);
+#ifndef HB_NO_JUSTIFICATION
+       // VisualMetaFont
+       const auto firstTatweels = c->font->glyph_tatweels (buffer->cur());
+       const auto secondTatweels = c->font->glyph_tatweels (buffer->info[pos]);
+       if (c->font->use_native_positioning || firstTatweels.native_parameters || secondTatweels.native_parameters){
+        auto firstglyph_info = buffer->cur();
+        auto secondglyph_info = buffer->info[pos];
+        if ((len1 || len2) &&
+            (firstTatweels.native_parameters || secondTatweels.native_parameters || firstTatweels.left != 0 || firstTatweels.right != 0 || secondTatweels.left != 0 || secondTatweels.right != 0))
+        {
+          unsigned value_len = len1 + len2;
+          if (unlikely (value_len > ARRAY_LENGTH (callback_values)))
+            return_trace (false);
+          memcpy (callback_values, values, value_len * sizeof (HBUINT16));
+
+          hb_cursive_anchor_context_t anchor_context;
+          anchor_context.glyph_id = firstglyph_info.codepoint;
+          anchor_context.instance_id = firstglyph_info.instance_id;
+          anchor_context.instance_id2 = secondglyph_info.instance_id;
+          anchor_context.base_glyph_id = secondglyph_info.codepoint;
+          anchor_context.lookup_index = c->lookup_index;
+          anchor_context.subtable_index = c->subtable_index;
+          anchor_context.type = hb_cursive_anchor_context_t::pair;
+          anchor_context.data = callback_values;
+          c->font->get_cursive_anchor (&anchor_context, nullptr,nullptr);
+          values = callback_values;
+        }
+       }
+#endif
+
+    bool applied_first = len1 && valueFormats[0].apply_pair_value (c, this, values, buffer->cur_pos(), &buffer->cur());
+    bool applied_second = len2 && valueFormats[1].apply_value (c, this, values + len1, buffer->pos[pos], &buffer->info[pos]);
 
       if (applied_first || applied_second)
 	if (HB_BUFFER_MESSAGE_MORE && c->buffer->messaging ())

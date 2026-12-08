@@ -46,6 +46,45 @@ struct Anchor
     }
   }
 
+  void get_instance_anchor (hb_ot_apply_context_t *c, const hb_glyph_info_t &info,
+                            hb_cursive_anchor_context_t::Type role,
+                            hb_codepoint_t glyph, hb_codepoint_t base,
+                            float *x, float *y) const
+  {
+#ifndef HB_NO_JUSTIFICATION
+    const auto tatweels = c->font->glyph_tatweels (info);
+    if (tatweels.native_parameters || tatweels.left || tatweels.right)
+    {
+      if (tatweels.native_parameters || c->font->use_native_positioning || c->font->has_nonzero_coords)
+      {
+        hb_cursive_anchor_context_t context{};
+        context.type = role;
+        context.glyph_id = glyph;
+        context.base_glyph_id = base;
+        context.instance_id = info.instance_id;
+        context.lookup_index = c->lookup_index;
+        context.subtable_index = c->subtable_index;
+        hb_position_t ax, ay;
+        if (c->font->get_cursive_anchor (&context, &ax, &ay))
+        {
+          *x = c->font->em_fscale_x (ax);
+          *y = c->font->em_fscale_y (ay);
+          return;
+        }
+      }
+#ifndef HB_NO_VAR
+      else if (u.format.v == 3)
+      {
+        const int coords[] = {(int) roundf (tatweels.left * 16384.0), (int) roundf (tatweels.right * 16384.0)};
+        u.format3.get_instance_anchor (c, info.codepoint, coords, x, y);
+        return;
+      }
+#endif
+    }
+#endif
+    get_anchor (c, info.codepoint, x, y);
+  }
+
   bool subset (hb_subset_context_t *c) const
   {
     TRACE_SUBSET (this);

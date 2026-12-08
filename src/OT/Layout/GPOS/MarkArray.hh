@@ -47,8 +47,10 @@ apply_mark_attachment (hb_ot_apply_context_t *c,
   float mark_x, mark_y, base_x, base_y;
 
   buffer->unsafe_to_break (glyph_pos, buffer->idx + 1);
-  mark_anchor.get_anchor (c, buffer->cur().codepoint, &mark_x, &mark_y);
-  glyph_anchor.get_anchor (c, buffer->info[glyph_pos].codepoint, &base_x, &base_y);
+  mark_anchor.get_instance_anchor (c, buffer->cur(), hb_cursive_anchor_context_t::mark,
+                                  buffer->cur().codepoint, buffer->info[glyph_pos].codepoint, &mark_x, &mark_y);
+  glyph_anchor.get_instance_anchor (c, buffer->info[glyph_pos], hb_cursive_anchor_context_t::base,
+                                  buffer->cur().codepoint, buffer->info[glyph_pos].codepoint, &base_x, &base_y);
 
   if (HB_BUFFER_MESSAGE_MORE && c->buffer->messaging ())
   {
@@ -57,7 +59,9 @@ apply_mark_attachment (hb_ot_apply_context_t *c,
 			  c->buffer->idx, glyph_pos);
   }
 
-  hb_position_t base_offset = resolve_cross_offset (buffer->pos, buffer->len, glyph_pos,
+  // Instance-aware fonts can reposition the base in a later lookup.
+  const bool late_cross_offset = c->font->has_instance_func ();
+  hb_position_t base_offset = late_cross_offset ? 0 : resolve_cross_offset (buffer->pos, buffer->len, glyph_pos,
 						      buffer->props.direction);
 
   hb_glyph_position_t &mark = buffer->cur_pos();
@@ -67,7 +71,8 @@ apply_mark_attachment (hb_ot_apply_context_t *c,
     mark.attach_chain() = 0;
     goto overflow;
   }
-  mark.attach_type() = ATTACH_TYPE_MARK;
+  c->font->record_glyph_positioning (buffer->cur(), c->lookup_index, c->subtable_index, buffer->info[glyph_pos].codepoint);
+  mark.attach_type() = ATTACH_TYPE_MARK | (late_cross_offset ? ATTACH_TYPE_LATE_CROSS_OFFSET : 0);
   mark.x_offset = hb_clamp_to<hb_position_t> (roundf (base_x - mark_x));
   mark.y_offset = hb_clamp_to<hb_position_t> (roundf (base_y - mark_y));
   if (HB_DIRECTION_IS_HORIZONTAL (buffer->props.direction))

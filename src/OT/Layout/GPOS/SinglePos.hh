@@ -3,6 +3,7 @@
 
 #include "SinglePosFormat1.hh"
 #include "SinglePosFormat2.hh"
+#include "SinglePosFormat3.hh"
 
 namespace OT {
 namespace Layout {
@@ -18,6 +19,8 @@ struct SinglePos
 #ifndef HB_NO_BEYOND_64K
   SinglePosFormat1_3<MediumTypes> format3;
   SinglePosFormat2_4<MediumTypes> format4;
+#else
+  SinglePosFormat3 color;
 #endif
   } u;
 
@@ -103,6 +106,8 @@ struct SinglePos
 #ifndef HB_NO_BEYOND_64K
     case 3: hb_barrier (); return_trace (c->dispatch (u.format3, std::forward<Ts> (ds)...));
     case 4: hb_barrier (); return_trace (c->dispatch (u.format4, std::forward<Ts> (ds)...));
+#else
+    case 3: hb_barrier (); return_trace (c->dispatch (u.color, std::forward<Ts> (ds)...));
 #endif
     default:return_trace (c->default_return_value ());
     }

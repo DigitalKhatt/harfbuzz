@@ -49,6 +49,26 @@ struct AnchorFormat3
     }
   }
 
+#ifndef HB_NO_VAR
+  void get_instance_anchor (hb_ot_apply_context_t *c, hb_codepoint_t glyph,
+                            const int (&coords)[2], float *x, float *y) const
+  {
+    get_anchor (c, glyph, x, y);
+    if (xDeviceTable && xDeviceTable.sanitize (&c->sanitizer, this))
+    {
+      unsigned idx = (this+xDeviceTable).get_variation_index ();
+      if (idx != HB_OT_LAYOUT_NO_VARIATIONS_INDEX)
+        *x += c->font->em_scalef_x (c->var_store.get_delta (idx, coords, 2));
+    }
+    if (yDeviceTable && yDeviceTable.sanitize (&c->sanitizer, this))
+    {
+      unsigned idx = (this+yDeviceTable).get_variation_index ();
+      if (idx != HB_OT_LAYOUT_NO_VARIATIONS_INDEX)
+        *y += c->font->em_scalef_y (c->var_store.get_delta (idx, coords, 2));
+    }
+  }
+#endif
+
   bool subset (hb_subset_context_t *c) const
   {
     TRACE_SUBSET (this);

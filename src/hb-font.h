@@ -38,6 +38,51 @@
 
 HB_BEGIN_DECLS
 
+typedef struct hb_glyph_info_t hb_glyph_info_t;
+
+/* VisualMetaFont: the client owns immutable instance states. The callback may
+ * replace info->instance_id; read operations must not modify info. IDs must be
+ * meaningful to every font/buffer sharing the client's store. */
+typedef enum {
+  HB_INSTANCE_READ_TATWEELS, HB_INSTANCE_WRITE_TATWEELS,
+  HB_INSTANCE_READ_POSITIONING, HB_INSTANCE_WRITE_POSITIONING,
+  HB_INSTANCE_CLEAR_POSITIONING,
+  HB_INSTANCE_ADJUST_PARAMETERS
+} hb_glyph_instance_operation_t;
+typedef struct {
+  double left, right;
+  hb_bool_t native_parameters;
+} hb_glyph_tatweels_t;
+typedef struct {
+  unsigned lookup_index, subtable_index;
+  hb_codepoint_t base_codepoint;
+} hb_glyph_provenance_t;
+typedef enum {
+  HB_GLYPH_PARAMETER_ADD,
+  HB_GLYPH_PARAMETER_SET
+} hb_glyph_parameter_operation_t;
+typedef struct {
+  unsigned parameter;
+  hb_glyph_parameter_operation_t operation;
+  double value;
+} hb_glyph_parameter_adjustment_t;
+typedef struct {
+  unsigned count;
+  const hb_glyph_parameter_adjustment_t *adjustments;
+} hb_glyph_parameter_adjustments_t;
+typedef hb_bool_t (*hb_font_instance_func_t) (hb_font_t *font,
+    hb_glyph_instance_operation_t operation, hb_glyph_info_t *info,
+    void *payload, void *user_data);
+
+/* user_data is borrowed and must outlive the font and its subfonts. Subfonts
+ * inherit the closest registered callback; NULL removes a local override. */
+HB_EXTERN void
+hb_font_set_instance_func (hb_font_t *font, hb_font_instance_func_t func,
+                           void *user_data);
+HB_EXTERN hb_bool_t
+hb_font_access_instance (hb_font_t *font, hb_glyph_instance_operation_t operation,
+                         hb_glyph_info_t *info, void *payload);
+
 /*
  * hb_font_funcs_t
  */
@@ -1301,6 +1346,30 @@ hb_font_set_var_named_instance (hb_font_t *font,
 
 HB_EXTERN unsigned int
 hb_font_get_var_named_instance (hb_font_t *font);
+
+/* Added for VisualMetaFont */
+typedef struct hb_buffer_t hb_buffer_t;
+typedef struct hb_substitution_context_t
+{
+  // OT::hb_ot_apply_context_t *ot_context;
+  unsigned int lookup_index;
+  unsigned int subtable_index;
+  unsigned int substitute;
+  unsigned int curr;
+  hb_buffer_t *buffer;
+} hb_substitution_context_t;
+
+typedef hb_bool_t (*hb_font_get_substitution_func_t) (
+    hb_font_t *font,
+    void *font_data,
+    hb_substitution_context_t *context,
+    void *user_data);
+
+HB_EXTERN void
+hb_font_funcs_set_substitution_func (hb_font_funcs_t *ffuncs,
+				     hb_font_get_substitution_func_t func,
+				     void *user_data,
+				     hb_destroy_func_t destroy);
 
 HB_END_DECLS
 
