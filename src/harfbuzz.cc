@@ -29,6 +29,7 @@
 #include "hb-ot-face.cc"
 #include "hb-ot-fetch.cc"
 #include "hb-ot-font.cc"
+#include "hb-ot-layout-complex-registers.cc"
 #include "hb-ot-layout-complex.cc"
 #include "hb-ot-layout-jtst-context.cc"
 #include "hb-ot-layout.cc"

@@ -102,6 +102,72 @@ _put16 (char *p, unsigned v)
   return p;
 }
 
+/* A register lookup records one nested call per "b". Its final has a
+ * history and an empty scalar-call array. Subsetting drops lookup zero and
+ * renumbers the input and output glyphs, so all three references change. */
+static void
+test_subset_complex_chain_register_history (void)
+{
+  static const uint16_t words[] = {
+    1, 0, 10, 30, 44,                                 /* GSUB header */
+    1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0,     /* DFLT */
+    1, 0x6361, 0x6c74, 8, 0, 1, 1,                    /* calt, lookup 1 */
+    3, 8, 28, 8,                                       /* lookup list */
+    1, 0, 1, 8, 1, 6, 1, 1, 1, 2,                     /* single 2 -> 3 */
+    21, 0, 1, 8,                                       /* complex lookup */
+    2, 0, 1, 0,                                        /* format, slots, histories, backup */
+    0, 42, 0, 50, 0, 54, 0, 72, 0, 88, 0, 102, 0, 130, 0, 148, 0,
+    1, 2, 1, 1,                                        /* ClassDef */
+    1, 2,                                              /* local lookup 0 -> GSUB 2 */
+    2, 0, 0, 0, 1, 1, 0, 1, 1,                        /* states */
+    0, 2, 1, 1, 0, 1, 1, 1,                           /* edges */
+    2, 0, 0, 2, 0, 2, 2,                              /* program slices */
+    0, 4, 3, 0, 0, 5, 0, 0, 4, 0, 0, 5, 0, 0,        /* empty/append, copy/append */
+    2, 0xffff, 0, 0, 0, 0, 0, 0, 0,                    /* final 1 returns history 0 */
+    0, 0                                               /* scalar calls */
+  };
+  char gsub[sizeof (words)];
+  for (unsigned i = 0; i < G_N_ELEMENTS (words); i++) _put16 (gsub + 2 * i, words[i]);
+  hb_face_t *source = hb_face_builder_create ();
+  HB_FACE_ADD_TABLE (source, "GSUB", gsub);
+  hb_face_t *base = hb_test_open_font_file ("fonts/Roboto-Regular.abc.ttf");
+  hb_tag_t tags[32];
+  unsigned count = G_N_ELEMENTS (tags);
+  hb_face_get_table_tags (base, 0, &count, tags);
+  for (unsigned i = 0; i < count; i++) if (tags[i] != HB_TAG ('G','S','U','B'))
+  {
+    hb_blob_t *table = hb_face_reference_table (base, tags[i]);
+    hb_face_builder_add_table (source, tags[i], table);
+    hb_blob_destroy (table);
+  }
+  hb_face_destroy (base);
+  hb_blob_t *blob = hb_face_reference_blob (source);
+  hb_face_destroy (source);
+  source = hb_face_create (blob, 0);
+  hb_blob_destroy (blob);
+  hb_subset_input_t *input = hb_subset_input_create_or_fail ();
+  hb_set_add (hb_subset_input_unicode_set (input), 'b');
+  hb_face_t *subset = hb_subset_or_fail (source, input);
+  g_assert_nonnull (subset);
+  for (unsigned i = 0; i < 2; i++)
+  {
+    hb_font_t *font = hb_font_create (i ? subset : source);
+    hb_buffer_t *buffer = hb_buffer_create ();
+    hb_buffer_add_utf8 (buffer, "bb", -1, 0, -1);
+    hb_buffer_guess_segment_properties (buffer);
+    hb_shape (font, buffer, NULL, 0);
+    unsigned n;
+    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos (buffer, &n);
+    g_assert_cmpuint (n, ==, 2);
+    for (unsigned j = 0; j < n; j++) g_assert_cmpuint (info[j].codepoint, ==, i ? 2u : 3u);
+    hb_buffer_destroy (buffer);
+    hb_font_destroy (font);
+  }
+  hb_face_destroy (subset);
+  hb_subset_input_destroy (input);
+  hb_face_destroy (source);
+}
+
 /* A GSUB with one reverse-chaining lookup whose backtrack_count backtrack
  * offsets all point at one Coverage holding the single range 0..range_last,
  * in a face declaring 65535 glyphs.  Each offset costs two bytes but makes
@@ -1867,6 +1933,7 @@ main (int argc, char **argv)
   hb_test_add (test_subset_32_tables);
   hb_test_add (test_subset_no_inf_loop);
   hb_test_add (test_subset_crash);
+  hb_test_add (test_subset_complex_chain_register_history);
   hb_test_add (test_subset_shared_coverage_budget);
 #ifndef HB_NO_VAR
   hb_test_add (test_subset_lookup_variations);

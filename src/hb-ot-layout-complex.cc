@@ -1,5 +1,4 @@
-#include "hb-ot-layout-gsub-table.hh"
-#include <algorithm>
+#include "hb-ot-layout-complex.hh"
 
 #ifndef HB_NO_OT_LAYOUT
 namespace OT {
@@ -42,98 +41,80 @@ bool ComplexChainLookup1::apply (hb_ot_apply_context_t *c) const
 {
   auto *buffer = c->buffer;
   if (buffer->idx >= buffer->len) return false;
-  // A nested invocation can follow a length-changing outer substitution.
-  // Normalize indices before recording targets in the combined glyph stream.
-  if (buffer->have_output && (buffer->out_len != buffer->idx || buffer->out_info != buffer->info))
-    buffer->sync_so_far ();
-  const unsigned rawStart = buffer->idx;
-  unsigned furthest = rawStart, stalls = 0;
+  ComplexChainInput input (c);
   bool matched = false;
   const auto& classes = get_coverage ();
   const auto& chainNodes = ChainNode ();
   auto& iter = c->iter_context;
-  hb_vector_t<unsigned> glyphs;
+  const auto& glyphs = input.glyphs;
   struct Pending { unsigned chainid, lookup, raw; };
   hb_vector_t<Pending> pending;
 
-  auto read_positions = [&] () {
-    glyphs.shrink (0, false);
-    for (unsigned raw = 0; raw < buffer->len;) {
-      iter.reset (raw - 1);
-      if (!iter.next ()) break;
-      glyphs.push (iter.idx);
-      raw = iter.idx + 1;
-    }
-    if (glyphs.in_error ()) buffer->successful = false;
-  };
-  auto index_at = [&] (unsigned raw) -> unsigned {
-    if (!glyphs.length) return 0;
-    return std::lower_bound (glyphs.begin (), glyphs.end (), raw) - glyphs.begin ();
-  };
-  read_positions ();
-  unsigned start = index_at (rawStart);
-  while (start < glyphs.length && buffer->successful)
+  while (input.next_span ())
   {
-    const unsigned raw = glyphs[start];
-    const auto& info = buffer->info[raw];
-    if (!(info.mask & c->lookup_mask) || !classes.get_class (info.codepoint))
-    { ++start; continue; }
-    if (raw >= furthest) { furthest = raw; stalls = 0; }
-    else if (++stalls >= maxLoop)
+    unsigned start = 0, furthest = input.first, stalls = 0;
+    while (start < glyphs.length && buffer->successful)
     {
-      start = index_at (furthest);
-      stalls = 0;
-      continue;
-    }
-    const unsigned backup = hb_min (start, (unsigned) maxBackup);
-    if (backup < minBackup) break;
-    const unsigned begin = start - backup;
-    unsigned state = backupNode[backup - minBackup], actionid = 0, inspected = raw;
-    pending.shrink (0, false);
-    for (unsigned j = begin; j < glyphs.length; j++)
-    {
-      if (unlikely (--buffer->max_ops <= 0)) { buffer->successful = false; return matched; }
-      inspected = glyphs[j];
-      if (inspected >= furthest) { furthest = inspected; stalls = 0; }
-      state = (this + chainNodes[state]).next (classes.get_class (buffer->info[inspected].codepoint));
-      if (state == NOT_COVERED) break;
-      const auto& node = this + chainNodes[state];
-      if (node.actionid) actionid = node.actionid;
-      for (const auto& off : node.ChainAction)
+      const unsigned raw = glyphs[start];
+      if (!classes.get_class (buffer->info[raw].codepoint))
+      { ++start; continue; }
+      if (raw >= furthest) { furthest = raw; stalls = 0; }
+      else if (++stalls >= maxLoop)
       {
-        const auto& action = &node + off;
-        if (unlikely (action.distance > j - begin)) return matched;
-        if (unlikely (--buffer->max_ops <= 0)) { buffer->successful = false; return matched; }
-        pending.push (Pending{action.chainid, action.lookup, glyphs[j - action.distance]});
+        start = input.index_at (furthest);
+        stalls = 0;
+        continue;
       }
-      if (!node.ClassNode ().len) break;
+      const unsigned backup = hb_min (start, (unsigned) maxBackup);
+      if (backup < minBackup) break;
+      const unsigned begin = start - backup;
+      unsigned state = backupNode[backup - minBackup], actionid = 0, inspected = raw;
+      pending.shrink (0, false);
+      for (unsigned j = begin; j < glyphs.length; j++)
+      {
+        if (unlikely (--buffer->max_ops <= 0)) { buffer->successful = false; return matched; }
+        inspected = glyphs[j];
+        if (inspected >= furthest) { furthest = inspected; stalls = 0; }
+        state = (this + chainNodes[state]).next (classes.get_class (buffer->info[inspected].codepoint));
+        if (state == NOT_COVERED) break;
+        const auto& node = this + chainNodes[state];
+        if (node.actionid) actionid = node.actionid;
+        for (const auto& off : node.ChainAction)
+        {
+          const auto& action = &node + off;
+          if (unlikely (action.distance > j - begin)) return matched;
+          if (unlikely (--buffer->max_ops <= 0)) { buffer->successful = false; return matched; }
+          pending.push (Pending{action.chainid, action.lookup, glyphs[j - action.distance]});
+        }
+        if (!node.ClassNode ().len) break;
+      }
+      if (unlikely (pending.in_error ())) { buffer->successful = false; return matched; }
+      if (!actionid) { ++start; continue; }
+      matched = true;
+      buffer->unsafe_to_break (glyphs[begin], inspected + 1);
+      unsigned reset = UINT_MAX, last = 0;
+      bool called = false, eligibilityChanged = false;
+      const auto& gsub = *c->face->table.GSUB->table;
+      for (const auto& action : pending) {
+        if (action.chainid != actionid) continue;
+        if (action.lookup == 0xffff) { reset = action.raw; continue; }
+        if (unlikely (action.lookup >= gsub.get_lookup_count ())) return matched;
+        const unsigned type = gsub.get_lookup (action.lookup).effective_type ();
+        // The draft leaves remapping following a length change unspecified.
+        if (unlikely (type != SubstLookupSubTable::Single && type != SubstLookupSubTable::Alternate))
+          return matched;
+        if (!buffer->move_to (action.raw)) return matched;
+        const auto before = iter.may_skip (buffer->cur ());
+        c->recurse (action.lookup);
+        if (unlikely (!buffer->successful)) return matched;
+        eligibilityChanged |= iter.may_skip (buffer->info[action.raw]) != before;
+        last = hb_max (last, action.raw);
+        called = true;
+      }
+      const unsigned resume = 1 + (reset != UINT_MAX ? reset : called ? last : raw);
+      if (eligibilityChanged) input.read_positions ();
+      start = input.index_at (resume);
     }
-    if (unlikely (pending.in_error ())) { buffer->successful = false; return matched; }
-    if (!actionid) { ++start; continue; }
-    matched = true;
-    buffer->unsafe_to_break (glyphs[begin], inspected + 1);
-    unsigned reset = UINT_MAX, last = 0;
-    bool called = false, eligibilityChanged = false;
-    const auto& gsub = *c->face->table.GSUB->table;
-    for (const auto& action : pending) {
-      if (action.chainid != actionid) continue;
-      if (action.lookup == 0xffff) { reset = action.raw; continue; }
-      if (unlikely (action.lookup >= gsub.get_lookup_count ())) return matched;
-      const unsigned type = gsub.get_lookup (action.lookup).effective_type ();
-      // The draft leaves remapping following a length change unspecified.
-      if (unlikely (type != SubstLookupSubTable::Single && type != SubstLookupSubTable::Alternate))
-        return matched;
-      if (!buffer->move_to (action.raw)) return matched;
-      const auto before = iter.may_skip (buffer->cur ());
-      c->recurse (action.lookup);
-      if (unlikely (!buffer->successful)) return matched;
-      eligibilityChanged |= iter.may_skip (buffer->info[action.raw]) != before;
-      last = hb_max (last, action.raw);
-      called = true;
-    }
-    const unsigned resume = 1 + (reset != UINT_MAX ? reset : called ? last : raw);
-    if (eligibilityChanged) read_positions ();
-    start = index_at (resume);
   }
   if (matched) (void) buffer->move_to (buffer->len);
   return matched;

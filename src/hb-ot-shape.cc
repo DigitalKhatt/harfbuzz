@@ -1199,7 +1199,7 @@ _hb_ot_shape (hb_shape_plan_t    *shape_plan,
   hb_ot_shape_context_t c = {&shape_plan->ot, font, font->face, buffer, features, num_features};
   hb_ot_shape_internal (&c);
 
-  return true;
+  return !(buffer->scratch_flags & HB_BUFFER_SCRATCH_FLAG_COMPLEX_CHAIN_FAILED);
 }
 
 

@@ -63,7 +63,48 @@ struct ChainNode
   DEFINE_SIZE_ARRAY (3, ChainAction);
 };
 
-struct ComplexChainLookup1
+template <typename Format>
+struct ComplexChainCommon
+{
+  const Format& self () const { return *static_cast<const Format *> (this); }
+  bool may_have_non_1to1 () const { return false; }
+  bool intersects (const hb_set_t *glyphs) const { return self ().get_coverage ().intersects (glyphs); }
+  void collect_variation_indices (hb_collect_variation_indices_context_t *) const {}
+  void depend (hb_depend_context_t *c) const
+  {
+    if (!self ().intersects (&c->parent_active_glyphs ())) return;
+    hb_bit_page_t covered;
+    covered.init0 ();
+    self ().for_each_lookup ([&] (unsigned lookup) {
+      if (!c->push_root_active_glyphs ()) return;
+      c->recurse (lookup, &covered, 0, 1);
+      c->pop_cur_done_glyphs ();
+    });
+  }
+  void closure_lookups (hb_closure_lookups_context_t *c) const
+  { self ().for_each_lookup ([&] (unsigned lookup) { c->recurse (lookup); }); }
+  void closure (hb_closure_context_t *c) const
+  {
+    if (!self ().intersects (c->glyphs)) return;
+    hb_set_t covered;
+    self ().for_each_lookup ([&] (unsigned lookup) {
+      auto *active = c->push_cur_active_glyphs ();
+      if (!active) return;
+      active->set (*c->glyphs);
+      c->recurse (lookup, &covered, 0, 1);
+      c->pop_cur_done_glyphs ();
+    });
+  }
+  void collect_glyphs (hb_collect_glyphs_context_t *c) const
+  {
+    self ().get_coverage ().collect_coverage (c->input);
+    if (self ().maxBackup) self ().get_coverage ().collect_coverage (c->before);
+    self ().get_coverage ().collect_coverage (c->after);
+    self ().for_each_lookup ([&] (unsigned lookup) { c->recurse (lookup); });
+  }
+};
+
+struct ComplexChainLookup1 : ComplexChainCommon<ComplexChainLookup1>
 {
   HBUINT16 SubstFormat;
   NNOffset16To<OT::ClassDef> ClassDef;
@@ -89,10 +130,7 @@ struct ComplexChainLookup1
   }
   bool apply (hb_ot_apply_context_t *c) const;
   bool subset (hb_subset_context_t *c) const;
-  bool may_have_non_1to1 () const { return false; }
-  bool intersects (const hb_set_t *glyphs) const { return get_coverage ().intersects (glyphs); }
   bool would_apply (hb_would_apply_context_t *c) const;
-  void collect_variation_indices (hb_collect_variation_indices_context_t *) const {}
   template <typename F> void for_each_lookup (F visit) const
   {
     hb_set_t seen;
@@ -106,52 +144,180 @@ struct ComplexChainLookup1
       }
     }
   }
-  void depend (hb_depend_context_t *c) const
-  {
-    if (!intersects (&c->parent_active_glyphs ())) return;
-    hb_bit_page_t covered;
-    covered.init0 ();
-    for_each_lookup ([&] (unsigned lookup) {
-      if (!c->push_root_active_glyphs ()) return;
-      c->recurse (lookup, &covered, 0, 1);
-      c->pop_cur_done_glyphs ();
-    });
-  }
-  void closure_lookups (hb_closure_lookups_context_t *c) const
-  { for_each_lookup ([&] (unsigned lookup) { c->recurse (lookup); }); }
-  void closure (hb_closure_context_t *c) const
-  {
-    if (!intersects (c->glyphs)) return;
-    hb_set_t covered;
-    for_each_lookup ([&] (unsigned lookup) {
-      auto *active = c->push_cur_active_glyphs ();
-      if (!active) return;
-      active->set (*c->glyphs);
-      c->recurse (lookup, &covered, 0, 1);
-      c->pop_cur_done_glyphs ();
-    });
-  }
-  void collect_glyphs (hb_collect_glyphs_context_t *c) const
-  {
-    get_coverage ().collect_coverage (c->input);
-    if (maxBackup) get_coverage ().collect_coverage (c->before);
-    get_coverage ().collect_coverage (c->after);
-    for_each_lookup ([&] (unsigned lookup) { c->recurse (lookup); });
-  }
   DEFINE_SIZE_UNBOUNDED (8);
+};
+
+// DigitalKhatt register extension. All section offsets are subtable-relative.
+// Opcode operands and final calls refer to the local lookup map; 0xffff
+// denotes a caret in a program or final, and an omitted lookup in that map.
+struct RegisterSlice
+{
+  HBUINT32 first;
+  HBUINT16 count;
+  bool fits (unsigned length) const { return first <= length && count <= length - first; }
+  DEFINE_SIZE_STATIC (6);
+};
+struct RegisterNode { HBUINT16 final; RegisterSlice edges; DEFINE_SIZE_STATIC (8); };
+struct RegisterEdge
+{
+  HBUINT16 classIndex, chainNode, program;
+  int cmp (unsigned key) const { return key < classIndex ? -1 : key > classIndex ? 1 : 0; }
+  DEFINE_SIZE_STATIC (6);
+};
+struct RegisterOp
+{
+  enum { SetPosition, CopyPosition, ClearPosition, EmptyHistory, CopyHistory, AppendHistory };
+  HBUINT16 opcode, target, operand;
+  DEFINE_SIZE_STATIC (6);
+};
+struct RegisterFinal { HBUINT16 history; RegisterSlice calls; DEFINE_SIZE_STATIC (8); };
+struct RegisterCall { HBUINT16 lookup, position; DEFINE_SIZE_STATIC (4); };
+
+struct ComplexChainLookup2 : ComplexChainCommon<ComplexChainLookup2>
+{
+  HBUINT16 SubstFormat, numPositions, numHistories, maxBackup;
+  NNOffset32To<OT::ClassDef> ClassDef;
+  NNOffset32To<Array16Of<HBUINT16>> lookups;
+  NNOffset32To<Array16Of<RegisterNode>> nodes;
+  NNOffset32To<Array32Of<RegisterEdge>> edges;
+  NNOffset32To<Array16Of<RegisterSlice>> programs;
+  NNOffset32To<Array32Of<RegisterOp>> operations;
+  NNOffset32To<Array16Of<RegisterFinal>> finals;
+  NNOffset32To<Array32Of<RegisterCall>> calls;
+  UnsizedArrayOf<HBUINT16> backupNode;
+
+  const OT::ClassDef& get_coverage () const { return this + ClassDef; }
+  bool sanitize (hb_sanitize_context_t *c) const
+  {
+    if (!c->check_struct (this) || !ClassDef || !ClassDef.sanitize (c, this) ||
+        !backupNode.sanitize (c, unsigned (maxBackup) + 1)) return false;
+    if (!array_valid (c, lookups) || !array_valid (c, nodes) || !array_valid (c, edges) ||
+        !array_valid (c, programs) || !array_valid (c, operations) || !array_valid (c, finals) ||
+        !array_valid (c, calls)) return false;
+    const auto& states = this + nodes;
+    const auto& jumps = this + edges;
+    const auto& code = this + operations;
+    const auto& blocks = this + programs;
+    const auto& accepting = this + finals;
+    const auto& outputs = this + calls;
+    if (!states.len || !blocks.len || !accepting.len) return false;
+    for (unsigned entry : backupNode.as_array (unsigned (maxBackup) + 1))
+      if (entry >= states.len) return false;
+    // Require a partition of each flat array. This also bounds validation work
+    // when many states refer to the same transition program or final record.
+    unsigned next = 0;
+    for (const auto& n : states) {
+      if (n.final >= accepting.len || n.edges.first != next || !n.edges.fits (jumps.len)) return false;
+      unsigned prev = 0;
+      for (unsigned j = 0; j < n.edges.count; ++j, ++next) {
+        const auto& e = jumps[next];
+        if ((j && prev >= e.classIndex) || e.chainNode >= states.len || e.program >= blocks.len) return false;
+        prev = e.classIndex;
+      }
+    }
+    if (next != jumps.len) return false;
+    next = 0;
+    for (const auto& block : blocks) {
+      if (block.first != next || !block.fits (code.len)) return false;
+      next += block.count;
+    }
+    if (next != code.len) return false;
+    const unsigned references = (this + lookups).len;
+    for (const auto& op : code) {
+      switch (op.opcode) {
+      case RegisterOp::SetPosition: case RegisterOp::ClearPosition:
+        if (op.target >= numPositions) return false;
+        break;
+      case RegisterOp::CopyPosition:
+        if (op.target >= numPositions || op.operand >= numPositions) return false;
+        break;
+      case RegisterOp::EmptyHistory:
+        if (op.target >= numHistories) return false;
+        break;
+      case RegisterOp::CopyHistory:
+        if (op.target >= numHistories || op.operand >= numHistories) return false;
+        break;
+      case RegisterOp::AppendHistory:
+        if (op.target >= numHistories || (op.operand != 0xffff && op.operand >= references)) return false;
+        break;
+      default: return false;
+      }
+    }
+    next = 0;
+    for (const auto& f : accepting) {
+      if ((f.history != 0xffff && f.history >= numHistories) ||
+          f.calls.first != next || !f.calls.fits (outputs.len)) return false;
+      next += f.calls.count;
+    }
+    if (next != outputs.len) return false;
+    for (const auto& a : outputs)
+      if (a.position >= numPositions || (a.lookup != 0xffff && a.lookup >= references)) return false;
+    return true;
+  }
+  HB_INTERNAL bool apply (hb_ot_apply_context_t *c) const;
+  HB_INTERNAL bool would_apply (hb_would_apply_context_t *c) const;
+  bool subset (hb_subset_context_t *c) const
+  {
+    auto *s = c->serializer;
+    const unsigned count = unsigned (maxBackup) + 1;
+    auto *out = s->allocate_size<ComplexChainLookup2> (40 + 2 * count);
+    if (!out) return false;
+    out->SubstFormat = 2; out->numPositions = numPositions; out->numHistories = numHistories; out->maxBackup = maxBackup;
+    for (unsigned i = 0; i < count; ++i) out->backupNode[i] = backupNode[i];
+    auto point_to = [&] (HBUINT32& offset, const void *p) {
+      return p && s->check_assign (offset, static_cast<const char *> (p) - reinterpret_cast<const char *> (out),
+                                   HB_SERIALIZE_ERROR_OFFSET_OVERFLOW);
+    };
+    hb_sorted_vector_t<hb_codepoint_pair_t> mapping;
+    for (unsigned gid = 0; gid < c->plan->num_output_glyphs (); ++gid) {
+      hb_codepoint_t old;
+      if (c->plan->old_gid_for_new_gid (gid, &old)) {
+        unsigned cls = get_coverage ().get_class (old);
+        if (cls) mapping.push (hb_pair (gid, cls));
+      }
+    }
+    auto *classes = s->start_embed<OT::ClassDef> ();
+    if (mapping.in_error () || !point_to (out->ClassDef, classes) || !classes->serialize (s, mapping.iter ())) return false;
+    auto *refs = s->embed (this + lookups);
+    if (!point_to (out->lookups, refs)) return false;
+    for (auto& l : refs->as_array ())
+      l = c->plan->gsub_lookups.has (l) ? c->plan->gsub_lookups.get (l) : 0xffff;
+    return point_to (out->nodes, s->embed (this + nodes)) && point_to (out->edges, s->embed (this + edges)) &&
+           point_to (out->programs, s->embed (this + programs)) && point_to (out->operations, s->embed (this + operations)) &&
+           point_to (out->finals, s->embed (this + finals)) && point_to (out->calls, s->embed (this + calls));
+  }
+  template <typename F> void for_each_lookup (F visit) const
+  { for (unsigned l : (this + lookups)) if (l != 0xffff) visit (l); }
+  template <typename T>
+  bool array_valid (hb_sanitize_context_t *c, const T& offset) const
+  { return offset && offset.sanitize_shallow (c, this) && (this + offset).sanitize_shallow (c); }
+
+  hb_sorted_array_t<const RegisterEdge> transitions (unsigned state) const
+  {
+    const auto& range = (this + nodes)[state].edges;
+    return hb_sorted_array ((this + edges).arrayZ + range.first, (unsigned) range.count);
+  }
+  DEFINE_SIZE_UNBOUNDED (40);
+
+  private:
+  HB_INTERNAL bool run (hb_ot_apply_context_t *c) const;
 };
 
 struct ComplexChainLookup
 {
-  union { HBUINT16 SubstFormat; ComplexChainLookup1 format1; } u;
+  union { HBUINT16 SubstFormat; ComplexChainLookup1 format1; ComplexChainLookup2 format2; } u;
   template <typename C, typename... Args>
   typename C::return_t dispatch (C *c, Args&&... args) const
   {
     if (!c->may_dispatch (this, &u.SubstFormat)) return c->no_dispatch_return_value ();
-    return u.SubstFormat == 1 ? c->dispatch (u.format1, std::forward<Args> (args)...) : c->default_return_value ();
+    switch (u.SubstFormat) {
+    case 1: return c->dispatch (u.format1, std::forward<Args> (args)...);
+    case 2: return c->dispatch (u.format2, std::forward<Args> (args)...);
+    default: return c->default_return_value ();
+    }
   }
 };
 } // namespace GSUB_impl
 } // namespace Layout
 } // namespace OT
-#endif
+#endif  /* OT_LAYOUT_GSUB_COMPLEXCHAINLOOKUP_HH */
