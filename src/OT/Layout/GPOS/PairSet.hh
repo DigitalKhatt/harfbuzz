@@ -129,7 +129,7 @@ struct PairSet
        // VisualMetaFont
        const auto firstTatweels = c->font->glyph_tatweels (buffer->cur());
        const auto secondTatweels = c->font->glyph_tatweels (buffer->info[pos]);
-       if (buffer->useCallback || firstTatweels.native_parameters || secondTatweels.native_parameters){
+       if (c->font->use_native_positioning || firstTatweels.native_parameters || secondTatweels.native_parameters){
         auto firstglyph_info = buffer->cur();
         auto secondglyph_info = buffer->info[pos];
         if ((len1 || len2) &&

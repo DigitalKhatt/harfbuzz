@@ -832,9 +832,6 @@ hb_buffer_set_message_func (hb_buffer_t *buffer,
 			    hb_buffer_message_func_t func,
 			    void *user_data, hb_destroy_func_t destroy);
 
-#ifndef HB_NO_JUSTIFICATION
-HB_EXTERN void hb_buffer_set_justify (hb_buffer_t *buffer, int lineWidth);
-#endif
 HB_END_DECLS
 
 #endif /* HB_BUFFER_H */

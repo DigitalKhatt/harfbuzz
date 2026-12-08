@@ -238,6 +238,7 @@ struct hb_font_t
   // Internal, layout-local bridge. Custom parameter actions require a client.
   hb_font_instance_func_t instance_callback;
   void *instance_data;
+  bool use_native_positioning;  // The provider evaluates anchors and adjustments at native coordinates.
 
 
   /* Convert from font-space to user-space */

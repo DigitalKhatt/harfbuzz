@@ -11,6 +11,7 @@
 #include "ExtensionSubst.hh"
 #include "ReverseChainSingleSubst.hh"
 #include "FSMSubst.hh"
+#include "ComplexChainSubst.hh"
 
 namespace OT {
 namespace Layout {
@@ -32,6 +33,7 @@ struct SubstLookupSubTable
   ExtensionSubst                extension;
   ReverseChainSingleSubst       reverseChainContextSingle;
   FSMSubst                      fsmSubst;
+  ComplexChainSubst             complexChain;
   } u;
   public:
   DEFINE_SIZE_MIN (0);
@@ -46,6 +48,7 @@ struct SubstLookupSubTable
     Extension           = 7,
     ReverseChainSingle  = 8,
     FSM                 = 20,
+    ComplexChain        = 21,
   };
 
   template <typename context_t, typename ...Ts>
@@ -62,6 +65,7 @@ struct SubstLookupSubTable
     case Extension:             return_trace (u.extension.dispatch (c, std::forward<Ts> (ds)...));
     case ReverseChainSingle:    return_trace (u.reverseChainContextSingle.dispatch (c, std::forward<Ts> (ds)...));
     case FSM:                   return_trace (u.fsmSubst.dispatch (c, std::forward<Ts> (ds)...));
+    case ComplexChain:          return_trace (u.complexChain.dispatch (c, std::forward<Ts> (ds)...));
     default:                    return_trace (c->default_return_value ());
     }
   }

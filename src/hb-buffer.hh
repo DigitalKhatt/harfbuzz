@@ -33,9 +33,6 @@
 #include "hb.hh"
 #include "hb-unicode.hh"
 #include "hb-set-digest.hh"
-#ifndef HB_NO_JUSTIFICATION
-#include "hb-ot-layout-jtst-context.hh"
-#endif
 
 // VisualMetaFont
 //static_assert ((sizeof (hb_glyph_info_t) == 20), "");
@@ -91,13 +88,6 @@ struct hb_buffer_t
   hb_buffer_content_type_t content_type;
   hb_segment_properties_t props; /* Script, language, direction */
 
- #ifndef HB_NO_JUSTIFICATION
-  /*enable line justification during shaping*/
-  bool justifyLine;
-  bool useCallback;
-  int lineWidth;
-  OT::JustificationContext *justContext;
-#endif
   bool successful; /* Allocations successful */
   bool shaping_failed; /* Shaping failure */
   bool have_output; /* Whether we have an output buffer going on */

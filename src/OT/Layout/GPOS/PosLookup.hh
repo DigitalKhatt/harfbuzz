@@ -15,6 +15,12 @@ struct PosLookup : Lookup
   const SubTable& get_subtable (unsigned int i) const
   { return Lookup::get_subtable<SubTable> (i); }
 
+  unsigned effective_type () const
+  {
+    return get_type () == SubTable::Extension && get_subtable_count ()
+           ? get_subtable (0).u.extension.get_type () : get_type ();
+  }
+
   bool is_reverse () const
   {
     return false;

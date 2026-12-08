@@ -1,254 +1,222 @@
+#include "hb.hh"
+
+#if !defined(HB_NO_JUSTIFICATION) && !defined(HB_NO_OT_SHAPE)
 #include "hb-ot-layout-jtst-context.hh"
 #include "hb-font.hh"
-#include "hb-ot-layout-gsubgpos.hh"
+#include "hb-ot-layout-gdef-table.hh"
+#include "hb-ot-layout.hh"
 
 namespace OT {
 
-JustificationContext::JustificationContext (hb_font_t *font) : font{font}
+int64_t
+JustificationContext::getWidth (const hb_buffer_t *positioned)
 {
-  // minSpace = font->em_scale_x (MINSPACEWIDTH);
-  // defaultSpace = font->em_scale_x (SPACEWIDTH);
+  int64_t width = 0;
+  for (unsigned i = 0; i < positioned->len; i++)
+    width += positioned->pos[i].x_advance;
+  return width;
 }
 
-int
-JustificationContext::getWidth (hb_buffer_t *buffer, int *minLineWidth)
+static void
+resolve_limits (GlyphExpansion &e, hb_font_t *font, const hb_glyph_info_t &info, bool stretch)
 {
-  // int maxCurrentlineWidth = 0;
-  int currentlineWidth = 0;
-  unsigned int glyph_count;
-
-  hb_glyph_position_t *glyph_pos =
-      hb_buffer_get_glyph_positions (buffer, &glyph_count);
-  /* hb_glyph_info_t *glyph_info =
-      hb_buffer_get_glyph_infos (buffer, &glyph_count);*/
-
-  std::vector<int> spaces;
-
-  for (unsigned int i = 0; i < glyph_count; i++)
-  {
-    currentlineWidth += glyph_pos[i].x_advance;
-    /*
-    if (glyph_info[i].codepoint == 32) { spaces.push_back (i); }
-    else
-    {
-      maxCurrentlineWidth += glyph_pos[i].x_advance;
-    }*/
-  }
-  /*
-  if (minLineWidth != nullptr)
-  {
-    *minLineWidth = maxCurrentlineWidth + spaces.size () * (double) minSpace;
-  }
-
-  maxCurrentlineWidth += spaces.size () * (double) defaultSpace;*/
-
-  return currentlineWidth;
+  if (!(stretch ? e.stretchIsAbsolute : e.shrinkIsAbsolute)) return;
+  const auto current = font->glyph_tatweels (info);
+  e.MinLeftTatweel -= current.left;
+  e.MinRightTatweel -= current.right;
+  e.MinLeftTatweel = stretch ? hb_max (0.f, e.MinLeftTatweel) : hb_min (0.f, e.MinLeftTatweel);
+  e.MinRightTatweel = stretch ? hb_max (0.f, e.MinRightTatweel) : hb_min (0.f, e.MinRightTatweel);
+  e.MaxLeftTatweel -= current.left + e.MinLeftTatweel;
+  e.MaxRightTatweel -= current.right + e.MinRightTatweel;
 }
+
 void
-JustificationContext::justify (int &diff,
-			       hb_buffer_t *buffer,
-			       hb_glyph_position_t *glyph_pos)
+JustificationContext::remapCandidates ()
 {
-  unsigned int glyph_count;
-
-  hb_glyph_info_t *glyph_info =
-      hb_buffer_get_glyph_infos (buffer, &glyph_count);
-
-  // int totalWeight = this->totalWeight;
-
-  //bool remaining = true;
-
-  //double remainingWidth = -1;
-
-  bool stretch = diff > 0;
-
-  bool insideGroup = false;
-  hb_position_t totalCurrentWidth = 0;
-  hb_position_t totalNextWidth = 0;
-  hb_position_t maxExpansion = 0;
-  GlyphExpansion groupExpa{};
-  groupExpa.weight = 0;
-  std::vector<int> group;
-  //remaining = false;
-  //remainingWidth = 0.0;
-
-  std::vector<GlyphExpansion*> NewGlyphsToExtend;
-
-  double totalExpansion = 0.0;
-
-  for (unsigned int i = 0; i < this->GlyphsToExtend.size (); i++)
+  // A normal multiple or ligature substitution in the same step may move
+  // or consume a recorded occurrence before allocation.
+  for (unsigned i = 0; i < candidates.size (); i++)
   {
+    auto &e = candidates[i];
+    auto matches = [&] (const hb_glyph_info_t &info) {
+      return info.cluster == e.sourceCluster &&
+             (info.codepoint == e.sourceGlyph || info.codepoint == e.substitute);
+    };
+    if (e.index < buffer->len && matches (buffer->info[e.index])) continue;
+    e.index = buffer->len;
+    for (unsigned j = 0; j < buffer->len; j++)
+      if (matches (buffer->info[j]))
+      {
+        if (e.index != buffer->len) { e.index = buffer->len; break; }
+        e.index = j;
+      }
+  }
+}
 
-    //int index = this->GlyphsToExtend[i];
+void
+JustificationContext::justify (int64_t &diff, bool lastStep)
+{
+  if (candidates.empty () || !diff) return;
+  const int sign = diff > 0 ? 1 : -1;
+  int64_t width = targetWidth - diff;
 
-    //GlyphExpansion &expa = this->Expansions[index];
-
-    GlyphExpansion &expa = this->GlyphsToExtend[i];
-
-    unsigned int index = expa.index;
-
-    // TODO: Need only IsAbsolute
-    //   All values ares used for stretching if strech or shrinking if shrink
-    //   => separate lookups for stretch and shrink
-
-    if (stretch && expa.stretchIsAbsolute || !stretch && expa.shrinkIsAbsolute)
+  // Save the pre-edit instances in record order. Repeated indices are legal.
+  std::vector<hb_glyph_info_t> saved;
+  std::vector<unsigned> expandable;
+  const unsigned count = candidates.size ();
+  for (unsigned first = 0; first < count;)
+  {
+    unsigned end = first + 1;
+    if (candidates[first].startEndLig == StartEndLig::Start)
     {
-      expa.MaxLeftTatweel = expa.MaxLeftTatweel - font->glyph_tatweels (glyph_info[index]).left;
-      expa.MaxRightTatweel =
-	  expa.MaxRightTatweel - font->glyph_tatweels (glyph_info[index]).right;
-      expa.stretchIsAbsolute = false;
-      expa.MinLeftTatweel = expa.MinLeftTatweel - font->glyph_tatweels (glyph_info[index]).left;
-      expa.MinRightTatweel =
-	  expa.MinRightTatweel - font->glyph_tatweels (glyph_info[index]).right;
-      expa.shrinkIsAbsolute = false;
-
-      if (stretch)
-      {
-	if (expa.MinLeftTatweel < 0) { expa.MinLeftTatweel = 0; }
-	if (expa.MinRightTatweel < 0) { expa.MinRightTatweel = 0; }
-      }
-      else
-      {
-	if (expa.MinLeftTatweel > 0) { expa.MinLeftTatweel = 0; }
-	if (expa.MinRightTatweel > 0) { expa.MinRightTatweel = 0; }
-      }
-
-      expa.MaxLeftTatweel -= expa.MinLeftTatweel;
-      expa.MaxRightTatweel -= expa.MinRightTatweel;
+      while (end < count && candidates[end].startEndLig != StartEndLig::End &&
+                            candidates[end].startEndLig != StartEndLig::EndKashida)
+        end++;
+      if (end == count) break;
+      end++;
     }
 
-    group.push_back (i);
-
-    hb_glyph_info_t info = glyph_info[index];
-
-    hb_position_t currentWidth = 0;
-    hb_position_t nextWidth = 0;
-    hb_position_t maxWidth = 0;
-
-    font->get_glyph_h_advances (1, &info.codepoint, sizeof (info),&currentWidth, 0);
-
-    //currentWidth = glyph_pos[index].x_advance;
-
-    info.codepoint = this->Substitutes[i];
-    auto minLeft = expa.MinLeftTatweel;
-    auto minRight = expa.MinRightTatweel;
-    if (glyph_info[index].codepoint == info.codepoint && minLeft == 0.0 &&
-	minRight == 0.0)
+    bool missing = false;
+    for (unsigned i = first; i < end; i++) missing |= candidates[i].index >= buffer->len;
+    if (missing) { first = end; continue; }
+    saved.clear ();
+    bool changed = false, has_capacity = false;
+    for (unsigned i = first; i < end; i++)
     {
-      nextWidth = currentWidth;
+      auto &e = candidates[i];
+      auto &info = buffer->info[e.index];
+      saved.push_back (info);
+      resolve_limits (e, font, info, sign > 0);
+      if (info.codepoint != e.substitute)
+      {
+        changed = true;
+        info.codepoint = e.substitute;
+        unsigned props = _hb_glyph_info_get_glyph_props (&info) | HB_OT_LAYOUT_GLYPH_PROPS_SUBSTITUTED;
+        const auto &gdef = *font->face->table.GDEF;
+        if (gdef.table->has_glyph_classes ())
+          props = (props & HB_OT_LAYOUT_GLYPH_PROPS_PRESERVE) | gdef.get_glyph_props (info.codepoint);
+        _hb_glyph_info_set_glyph_props (&info, props);
+      }
+      if (e.MinLeftTatweel || e.MinRightTatweel)
+      {
+        if (!font->add_glyph_tatweels (info, e.MinLeftTatweel, e.MinRightTatweel))
+        { buffer->successful = false; return; }
+        changed |= info.instance_id != saved.back ().instance_id;
+      }
+      has_capacity |= e.MaxLeftTatweel || e.MaxRightTatweel;
+    }
+
+    const int64_t minimum = changed ? positionedWidth () : width;
+    bool fits = sign * (targetWidth - minimum) >= 0;
+    if (fits && sign * (minimum - width) < 0)
+    {
+      // A narrower alternate can be useful in a stretch step if its full
+      // extension recovers the loss (and conversely when shrinking).
+      fits = false;
+      if (has_capacity)
+      {
+        std::vector<hb_glyph_info_t> minima;
+        for (unsigned i = first; i < end; i++)
+        {
+          auto &e = candidates[i];
+          auto &info = buffer->info[e.index];
+          minima.push_back (info);
+          if ((e.MaxLeftTatweel || e.MaxRightTatweel) &&
+              !font->add_glyph_tatweels (info, e.MaxLeftTatweel, e.MaxRightTatweel))
+          { buffer->successful = false; return; }
+        }
+        fits = sign * (positionedWidth () - width) >= 0;
+        for (unsigned i = end; i-- > first;)
+          buffer->info[candidates[i].index] = minima[i - first];
+      }
+    }
+    if (fits)
+    {
+      width = minimum;
+      for (unsigned i = first; i < end; i++)
+        if (candidates[i].MaxLeftTatweel || candidates[i].MaxRightTatweel)
+          expandable.push_back (i);
+    }
+    else
+      for (unsigned i = end; i-- > first;)
+        buffer->info[candidates[i].index] = saved[i - first];
+    if (unlikely (!buffer->successful)) return;
+    first = end;
+  }
+
+  diff = targetWidth - width;
+  if (expandable.empty () || !diff) return;
+  if (!lastStep && sign * diff == 1) { withinRounding = true; return; }
+
+  // Measure all optional adjustments together. Restoring the minima before
+  // each trial avoids accumulating rounding and handles repeated indices.
+  saved.clear ();
+  for (auto i : expandable) saved.push_back (buffer->info[candidates[i].index]);
+  auto set_ratio = [&] (double ratio) {
+    for (unsigned j = 0; j < expandable.size (); j++)
+      buffer->info[candidates[expandable[j]].index] = saved[j];
+    if (ratio)
+      for (auto i : expandable)
+      {
+        auto &e = candidates[i];
+        if (!font->add_glyph_tatweels (buffer->info[e.index],
+                                       ratio * e.MaxLeftTatweel, ratio * e.MaxRightTatweel))
+          return false;
+      }
+    return true;
+  };
+
+  if (!set_ratio (1)) { buffer->successful = false; return; }
+  const int64_t full = positionedWidth ();
+  const int64_t capacity = sign * (full - width);
+  const int64_t budget = sign * diff;
+  if (capacity <= 0) { set_ratio (0); return; }
+  if (capacity <= budget) { diff = targetWidth - full; return; }
+
+  // Share a fixed grid of intermediate instances across lines. Native font
+  // callbacks may draw a new outline for every distinct pair of coordinates.
+  constexpr int subdivisions = 64;
+  int low = 0, high = subdivisions, last = high;
+  int64_t low_gain = 0, high_gain = capacity;
+  for (unsigned attempt = 0; attempt < 8 && high - low > 1 && low_gain < budget; attempt++)
+  {
+    double fraction = double (budget - low_gain) / (high_gain - low_gain);
+    last = hb_clamp (low + (int) round (fraction * (high - low)), low + 1, high - 1);
+    if (!set_ratio (double (last) / subdivisions)) { buffer->successful = false; return; }
+    const int64_t gain = sign * (positionedWidth () - width);
+    if (unlikely (!buffer->successful)) return;
+    if (gain <= budget)
+    {
+      if (gain < low_gain) break;
+      low = last;
+      low_gain = gain;
+      if (budget - gain <= 1) break;
     }
     else
     {
-      if (!font->add_glyph_tatweels (info, minLeft, minRight)) { buffer->successful = false; return; }
-
-      font->get_glyph_h_advances (1, &info.codepoint, sizeof (info), &nextWidth,
-				  0);
+      high = last;
+      high_gain = gain;
     }
-    auto expaLeft = expa.MaxLeftTatweel;
-    auto expaRight = expa.MaxRightTatweel;
-    if (!font->add_glyph_tatweels (info, expaLeft, expaRight)) { buffer->successful = false; return; }
-
-    font->get_glyph_h_advances (1, &info.codepoint, sizeof (info), &maxWidth,
-				0);
-
-    totalCurrentWidth += currentWidth;
-    totalNextWidth += nextWidth;
-    maxExpansion += maxWidth - nextWidth;
-
-    groupExpa.weight += expa.weight;
-    groupExpa.MinLeftTatweel += expa.MinLeftTatweel;
-    groupExpa.MaxLeftTatweel += expa.MaxLeftTatweel;
-    groupExpa.MinRightTatweel += expa.MinRightTatweel;
-    groupExpa.MaxRightTatweel += expa.MaxRightTatweel;
-
-    if (expa.startEndLig == StartEndLig::Start)
-    {
-      insideGroup = true;
-      continue;
-    }
-    else if (insideGroup && expa.startEndLig != StartEndLig::End &&
-	     expa.startEndLig != StartEndLig::EndKashida)
-    {
-      continue;
-    }
-
-    int widthDiff = totalNextWidth - totalCurrentWidth;
-
-    if ((stretch && widthDiff <= diff && (widthDiff + maxExpansion) >= 0) ||
-	(!stretch && widthDiff >= diff && (widthDiff + maxExpansion) <= 0))
-    {
-      diff = diff - widthDiff;
-      totalExpansion += maxExpansion;
-      for (int i : group)
-      {
-	//int index = this->GlyphsToExtend[i];
-	//GlyphExpansion &expa = this->Expansions[index];
-
-	GlyphExpansion &expa = this->GlyphsToExtend[i];
-
-	unsigned int index = expa.index;
-
-	glyph_info[index].codepoint = this->Substitutes[i];
-
-	if (!font->add_glyph_tatweels (glyph_info[index], expa.MinLeftTatweel, expa.MinRightTatweel)) { buffer->successful = false; return; }
-
-	NewGlyphsToExtend.push_back (&expa);
-      }
-    }
-
-    insideGroup = false;
-    totalCurrentWidth = 0.0;
-    totalNextWidth = 0.0;
-    maxExpansion = 0;
-    groupExpa = {};
-    groupExpa.weight = 0;
-    group.clear ();
   }
-
-  double ratio = 0.0;
-
-  if (stretch && diff > 0 && totalExpansion > 0)
+  double best = double (low) / subdivisions;
+  double applied = double (last) / subdivisions;
+  // A large capacity can put even the first grid point beyond a small
+  // target. Probe inside that interval rather than losing the opportunity.
+  if (lastStep && !low && budget * subdivisions < capacity && high_gain > 0)
   {
-    if (totalExpansion > diff)
-    {
-      ratio = diff / totalExpansion;
-      diff = 0.0;
-    }
-    else
-    {
-      ratio = 1.0;
-      diff = diff - totalExpansion;
-    }
+    const double estimate = (double (high) / subdivisions) * (double (budget) / high_gain);
+    int exponent;
+    (void) frexp (estimate, &exponent);
+    applied = ldexp (0.5, exponent);
+    if (!set_ratio (applied)) { buffer->successful = false; return; }
+    const int64_t gain = sign * (positionedWidth () - width);
+    if (gain >= 0 && gain <= budget) { best = applied; low_gain = gain; }
   }
-  else if (!stretch && diff < 0 && totalExpansion < 0)
-  {
-    if (totalExpansion < diff)
-    {
-      ratio = diff / totalExpansion;
-      diff = 0.0;
-    }
-    else
-    {
-      ratio = 1;
-      diff = diff - totalExpansion;
-    }
-  }
-
-  if (ratio == 0.0) return;
-
-  for (unsigned int i = 0; i < NewGlyphsToExtend.size (); i++)
-  {
-
-    //int index = NewGlyphsToExtend[i];
-
-    //GlyphExpansion &expa = this->GlyphsToExtend[index];
-
-    GlyphExpansion *expa = NewGlyphsToExtend[i];
-
-    unsigned int index = expa->index;
-
-    if (!font->add_glyph_tatweels (glyph_info[index], expa->MaxLeftTatweel * ratio, expa->MaxRightTatweel * ratio)) { buffer->successful = false; return; }
-  }
+  if (applied != best && !set_ratio (best)) { buffer->successful = false; return; }
+  diff -= sign * low_gain;
+  withinRounding = sign * diff <= 1;
 }
 
 } /* namespace OT */
+
+#endif

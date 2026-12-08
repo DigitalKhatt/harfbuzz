@@ -39,6 +39,8 @@ struct hb_ot_shape_plan_t;
 
 static const hb_tag_t table_tags[2] = {HB_OT_TAG_GSUB, HB_OT_TAG_GPOS};
 
+namespace OT { class JustificationContext; }
+
 struct hb_ot_map_t
 {
   friend struct hb_ot_map_builder_t;
@@ -154,11 +156,12 @@ struct hb_ot_map_t
   }
 
   HB_INTERNAL void collect_lookups (unsigned int table_index, hb_set_t *lookups) const;
-  template <typename Proxy>
-  HB_INTERNAL void apply (const Proxy &proxy,
+  template <typename Proxy, typename Application>
+  HB_INTERNAL void apply (const Proxy &proxy, Application &application,
 			  const struct hb_ot_shape_plan_t *plan, hb_font_t *font, hb_buffer_t *buffer) const;
   HB_INTERNAL void substitute (const struct hb_ot_shape_plan_t *plan, hb_font_t *font, hb_buffer_t *buffer) const;
-  HB_INTERNAL void position (const struct hb_ot_shape_plan_t *plan, hb_font_t *font, hb_buffer_t *buffer) const;
+  HB_INTERNAL void position (const struct hb_ot_shape_plan_t *plan, hb_font_t *font, hb_buffer_t *buffer,
+                             OT::JustificationContext *justifier) const;
 
   public:
   hb_tag_t chosen_script[2];

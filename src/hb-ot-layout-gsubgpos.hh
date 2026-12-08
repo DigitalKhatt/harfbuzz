@@ -376,16 +376,14 @@ struct hb_collect_glyphs_context_t :
 
 template <typename set_t>
 struct hb_collect_coverage_context_t :
-       hb_dispatch_context_t<hb_collect_coverage_context_t<set_t>, const Coverage &>
+       hb_dispatch_context_t<hb_collect_coverage_context_t<set_t>>
 {
-  typedef const Coverage &return_t; // Stoopid that we have to dupe this here.
+  static hb_empty_t default_return_value () { return {}; }
   template <typename T>
-  return_t dispatch (const T &obj) { return obj.get_coverage (); }
-  static return_t default_return_value () { return Null (Coverage); }
-  bool stop_sublookup_iteration (return_t r) const
+  hb_empty_t dispatch (const T &obj)
   {
-    r.collect_coverage (set);
-    return false;
+    obj.get_coverage ().collect_coverage (set);
+    return hb_empty_t ();
   }
 
   hb_collect_coverage_context_t (set_t *set_) :
@@ -393,6 +391,8 @@ struct hb_collect_coverage_context_t :
 
   set_t *set;
 };
+
+class JustificationContext;
 
 struct hb_ot_apply_context_t :
        hb_dispatch_context_t<hb_ot_apply_context_t, bool, HB_DEBUG_APPLY>
@@ -704,6 +704,9 @@ struct hb_ot_apply_context_t :
   hb_face_t *face;
   hb_buffer_t *buffer;
   recurse_func_t recurse_func = nullptr;
+#if !defined(HB_NO_JUSTIFICATION) && !defined(HB_NO_OT_SHAPE)
+  JustificationContext *justifier = nullptr;  // Collects format 10 only during a JTST step.
+#endif
   const GDEF &gdef;
   const GDEF::accelerator_t &gdef_accel;
   const VariationStore &var_store;
@@ -990,11 +993,25 @@ struct hb_accelerate_subtables_context_t :
   auto cache_cost (const T &obj, hb_priority<0>) HB_AUTO_RETURN ( 0u )
 #endif
 
+  bool index_small_coverage (const Coverage &coverage, unsigned long bit)
+  {
+    if (coverage.get_population () > 512) return false;
+    for (auto glyph : coverage.iter ()) buckets[glyph & 255] |= bit;
+    return true;
+  }
+  bool index_small_coverage (const ClassDef &, unsigned long) { return false; }
+
   /* Dispatch interface. */
   template <typename T>
   return_t dispatch (const T &obj)
   {
     hb_applicable_t *entry = &array[i++];
+    if (buckets)
+    {
+      const unsigned long bit = 1UL << (i - 1);
+      if (!index_small_coverage (obj.get_coverage (), bit))
+        for (unsigned bucket = 0; bucket < 256; bucket++) buckets[bucket] |= bit;
+    }
 
     entry->init (obj,
 		 apply_to<T>
@@ -1025,8 +1042,10 @@ struct hb_accelerate_subtables_context_t :
   }
   static return_t default_return_value () { return hb_empty_t (); }
 
-  hb_accelerate_subtables_context_t (hb_applicable_t *array_) :
-				     array (array_) {}
+  hb_accelerate_subtables_context_t (hb_applicable_t *array_, unsigned long *buckets_) :
+    buckets (buckets_), array (array_) {}
+
+  unsigned long *buckets;
 
   hb_applicable_t *array;
   unsigned i = 0;
@@ -4059,9 +4078,10 @@ struct Extension
 struct hb_ot_layout_lookup_accelerator_t
 {
   template <typename TLookup>
-  static hb_ot_layout_lookup_accelerator_t *create (const TLookup &lookup)
+  static hb_ot_layout_lookup_accelerator_t *create (const TLookup &lookup, bool positioning = false)
   {
     unsigned count = lookup.get_subtable_count ();
+    bool index_coverage = positioning && count >= 8 && count <= sizeof (unsigned long) * 8;
 
     unsigned size = sizeof (hb_ot_layout_lookup_accelerator_t) -
 		    HB_VAR_ARRAY * sizeof (hb_accelerate_subtables_context_t::hb_applicable_t) +
@@ -4072,11 +4092,12 @@ struct hb_ot_layout_lookup_accelerator_t
      * we might not fill in all the count entries of the subtables array.
      * Zeroing it allows the set digest to gatekeep it without having to
      * initialize it further. */
-    auto *thiz = (hb_ot_layout_lookup_accelerator_t *) hb_calloc (1, size);
+    auto *thiz = (hb_ot_layout_lookup_accelerator_t *) hb_calloc (1, size + (index_coverage ? 256 * sizeof (unsigned long) : 0));
     if (unlikely (!thiz))
       return nullptr;
 
-    hb_accelerate_subtables_context_t c_accelerate_subtables (thiz->subtables);
+    if (index_coverage) thiz->buckets = reinterpret_cast<unsigned long *> (thiz->subtables + count);
+    hb_accelerate_subtables_context_t c_accelerate_subtables (thiz->subtables, thiz->buckets);
     lookup.dispatch (&c_accelerate_subtables);
 
     thiz->digest.init ();
@@ -4098,30 +4119,24 @@ struct hb_ot_layout_lookup_accelerator_t
 
   bool apply (hb_ot_apply_context_t *c, unsigned subtables_count, bool use_cache) const
   {
-    for (unsigned int i = 0; i < subtables_count; i++)
+    // Contextual fonts may have dozens of subtables. A low-byte hit is
+    // conservative. Check the real subtable in its original lookup order.
+    if (buckets)
     {
-      // VisualMetaFont
+      unsigned long pending = buckets[c->buffer->cur ().codepoint & 255];
+      while (pending)
+      {
+        unsigned i = hb_ctz (pending);
+        c->subtable_index = i;
+        if (subtables[i].apply (c)) return true;
+        pending &= pending - 1;
+      }
+      return false;
+    }
+    for (unsigned i = 0; i < subtables_count; i++)
+    {
       c->subtable_index = i;
       if (subtables[i].apply (c)) return true;
-    }
-    return false;
-#ifndef HB_NO_OT_LAYOUT_LOOKUP_CACHE
-    if (use_cache)
-    {
-      return
-      + hb_iter (hb_iter (subtables, subtables_count))
-      | hb_map ([&c] (const hb_accelerate_subtables_context_t::hb_applicable_t &_) { return _.apply_cached (c); })
-      | hb_any
-      ;
-    }
-    else
-#endif
-    {
-      return
-      + hb_iter (hb_iter (subtables, subtables_count))
-      | hb_map ([&c] (const hb_accelerate_subtables_context_t::hb_applicable_t &_) { return _.apply (c); })
-      | hb_any
-      ;
     }
     return false;
   }
@@ -4145,6 +4160,7 @@ struct hb_ot_layout_lookup_accelerator_t
 
   hb_set_digest_t digest;
   private:
+  unsigned long *buckets;
 #ifndef HB_NO_OT_LAYOUT_LOOKUP_CACHE
   unsigned cache_user_idx = (unsigned) -1;
 #endif
@@ -4547,7 +4563,7 @@ struct GSUBGPOS
       auto *accel = accels[lookup_index].get_acquire ();
       if (unlikely (!accel))
       {
-	accel = hb_ot_layout_lookup_accelerator_t::create (table->get_lookup (lookup_index));
+	accel = hb_ot_layout_lookup_accelerator_t::create (table->get_lookup (lookup_index), T::tableTag == HB_OT_TAG_GPOS);
 	if (unlikely (!accel))
 	  return nullptr;
 

@@ -21,6 +21,19 @@ struct SubstLookup : Lookup
   static inline bool lookup_type_is_reverse (unsigned int lookup_type)
   { return lookup_type == SubTable::ReverseChainSingle; }
 
+  unsigned effective_type () const
+  {
+    return get_type () == SubTable::Extension && get_subtable_count ()
+           ? get_subtable (0).u.extension.get_type () : get_type ();
+  }
+
+  const ComplexChainSubst& complex_chain (unsigned i) const
+  {
+    const auto& sub = get_subtable (i);
+    return get_type () == SubTable::Extension
+           ? sub.u.extension.template get_subtable<SubTable> ().u.complexChain : sub.u.complexChain;
+  }
+
   bool is_reverse () const
   {
     unsigned int type = get_type ();

@@ -708,12 +708,6 @@ DEFINE_NULL_INSTANCE (hb_buffer_t) =
 
   HB_BUFFER_CONTENT_TYPE_INVALID,
   HB_SEGMENT_PROPERTIES_DEFAULT,
-#ifndef HB_NO_JUSTIFICATION
-    false,
-    false,
-    0,
-    nullptr,
-#endif
   false, /* successful */
   true, /* shaping_failed */
   false, /* have_output */
@@ -2244,20 +2238,5 @@ hb_buffer_t::message_impl (hb_font_t *font, const char *fmt, va_list ap)
 
   return ret;
 }
-#ifndef HB_NO_JUSTIFICATION
-void
-hb_buffer_set_justify (hb_buffer_t *buffer, int lineWidth)
-{
-  if (lineWidth <= 0)
-  {
-    buffer->justifyLine = false;
-    buffer->lineWidth = 0;
-  }
-  else
-  {
-    buffer->justifyLine = true;
-    buffer->lineWidth = lineWidth;
-  }
-}
-#endif
+
 #endif

@@ -46,10 +46,7 @@
 #include "hb-set.hh"
 
 #include "hb-aat-layout.hh"
-#ifndef HB_NO_JUSTIFICATION
-#include "hb-ot-layout-gsub-table.hh"
-#include "hb-ot-layout-jtst-table.hh"
-#endif
+#include "hb-ot-shape-justify.hh"
 
 static inline bool
 _hb_codepoint_is_regional_indicator (hb_codepoint_t u)
@@ -259,9 +256,9 @@ hb_ot_shape_plan_t::substitute (hb_font_t *font, hb_buffer_t *buffer) const
 }
 
 void
-hb_ot_shape_plan_t::position (hb_font_t *font, hb_buffer_t *buffer) const
+hb_ot_shape_plan_t::position (hb_font_t *font, hb_buffer_t *buffer, OT::JustificationContext *justifier) const
 {
-  if (this->apply_gpos) map.position (this, font, buffer);
+  if (this->apply_gpos) map.position (this, font, buffer, justifier);
 #ifndef HB_NO_AAT_SHAPE
   else if (this->apply_kerx)
     hb_aat_layout_position (this, font, buffer);
@@ -427,19 +424,6 @@ _hb_ot_shaper_font_data_destroy (hb_ot_font_data_t *data HB_UNUSED)
 /*
  * shaper
  */
-
-struct hb_ot_shape_context_t
-{
-  hb_ot_shape_plan_t *plan;
-  hb_font_t *font;
-  hb_face_t *face;
-  hb_buffer_t *buffer;
-  const hb_feature_t *user_features;
-  unsigned int num_user_features;
-
-  /* Transient stuff */
-  hb_direction_t target_direction;
-};
 
 /* Main shaper */
 
@@ -1024,7 +1008,8 @@ hb_ot_position_default (const hb_ot_shape_context_t *c)
 }
 
 static inline void
-hb_ot_position_plan (const hb_ot_shape_context_t *c)
+hb_ot_position_plan (const hb_ot_shape_context_t *c, OT::JustificationContext *justifier,
+                     bool advances_only)
 {
   unsigned int count = c->buffer->len;
   hb_glyph_info_t *info = c->buffer->info;
@@ -1065,7 +1050,7 @@ hb_ot_position_plan (const hb_ot_shape_context_t *c)
     case HB_OT_SHAPE_ZERO_WIDTH_MARKS_BY_GDEF_LATE: break;
     }
 
-  c->plan->position (c->font, c->buffer);
+  c->plan->position (c->font, c->buffer, justifier);
 
   if (c->plan->zero_marks) switch (c->plan->shaper->zero_width_marks)
     {
@@ -1084,6 +1069,7 @@ hb_ot_position_plan (const hb_ot_shape_context_t *c)
 #ifndef HB_NO_AAT_SHAPE
   if (c->plan->apply_morx) hb_aat_layout_zero_width_deleted_glyphs (c->buffer);
 #endif
+  if (advances_only && !c->plan->fallback_mark_positioning) return;
   hb_ot_layout_position_finish_offsets (c->font, c->buffer);
 
   /* The nil glyph_h_origin() func returns 0, so no need to apply it. */
@@ -1097,21 +1083,12 @@ hb_ot_position_plan (const hb_ot_shape_context_t *c)
 					 adjust_offsets_when_zeroing);
 }
 
-static inline void
-hb_ot_position (const hb_ot_shape_context_t *c)
+void
+hb_ot_shape_context_t::position_glyphs (OT::JustificationContext *justifier, bool advances_only) const
 {
-  c->buffer->clear_positions ();
-
-  hb_ot_position_default (c);
-
-  hb_ot_position_plan (c);
-
-#ifdef HB_NO_JUSTIFICATION
-  if (HB_DIRECTION_IS_BACKWARD (c->buffer->props.direction))
-    hb_buffer_reverse (c->buffer);
-
-  _hb_buffer_deallocate_gsubgpos_vars (c->buffer);
-#endif
+  buffer->clear_positions ();
+  hb_ot_position_default (this);
+  hb_ot_position_plan (this, justifier, advances_only);
 }
 
 static inline void
@@ -1158,215 +1135,10 @@ hb_propagate_flags (hb_buffer_t *buffer)
   }
 }
 
-#ifndef HB_NO_JUSTIFICATION
-static void
-disableShrinkFeature (hb_ot_shape_context_t *c)
-{
-  OT::JustificationContext justContext{c->font};
-  if (c->buffer->justifyLine && c->buffer->lineWidth != 0)
-  {
-
-    const unsigned int table_index = 1u;
-    // hb_ot_map_t::lookup_map_t *stagelookups = nullptr;
-
-    hb_tag_t justFeatureTag = HB_TAG ('s', 'h', 'r', '1');
-
-    hb_array_t<const hb_ot_map_t::lookup_map_t> stagelookups;
-
-    stagelookups = c->plan->map.get_stage_lookups (
-	table_index /*GPOS*/,
-	c->plan->map.get_feature_stage (table_index /*GPOS*/, justFeatureTag));
-
-    for (unsigned int il = 0; il < stagelookups.len (); il++)
-    {
-      for (int tableIndex = 0; tableIndex < 2; tableIndex++)
-      {
-
-	hb_tag_t tableTag = tableIndex == 0 ? HB_OT_TAG_GSUB : HB_OT_TAG_GPOS;
-	unsigned feature_index = 0;
-	bool found = hb_ot_layout_language_find_feature (
-	    c->face, tableTag, 0, HB_OT_LAYOUT_DEFAULT_LANGUAGE_INDEX,
-	    justFeatureTag, &feature_index);
-
-	if (found)
-	{
-	  unsigned int lookup_count;
-	  unsigned int offset = 0;
-	  unsigned int lookup_indexes[32];
-	  /* TODO has to be done elsewhere (i.e during map compilation) */
-	  do {
-
-	    lookup_count = ARRAY_LENGTH (lookup_indexes);
-	    hb_ot_layout_feature_get_lookups (c->face, tableTag, feature_index,
-					      offset, &lookup_count,
-					      lookup_indexes);
-	    for (unsigned int j = 0; j < lookup_count; j++)
-	    {
-	      if (lookup_indexes[j] == stagelookups[il].index)
-	      {
-		auto &lookup = (hb_ot_map_t::lookup_map_t &) stagelookups[il];
-		lookup.mask = 0;
-	      }
-	    }
-	    offset += lookup_count;
-	  } while (lookup_count == ARRAY_LENGTH (lookup_indexes));
-	}
-      }
-    }
-  }
-}
-#endif
-#ifndef HB_NO_JUSTIFICATION
-static void
-hb_ot_justify_line (hb_ot_shape_context_t *c)
-{
-  OT::JustificationContext justContext{c->font};
-  if (c->buffer->justifyLine && c->buffer->lineWidth != 0)
-  {
-
-    unsigned int global_bit_shift = 8 * sizeof (hb_mask_t) - 1;
-    unsigned int global_bit_mask = 1u << global_bit_shift;
-
-    const unsigned int table_index = 1u;
-    // hb_ot_map_t::lookup_map_t *stagelookups = nullptr;
-
-    hb_tag_t justFeatureTag = HB_TAG ('s', 'h', 'r', '1');
-    hb_mask_t posMask = c->plan->map.get_mask (justFeatureTag);
-
-    auto stagelookups = c->plan->map.get_stage_lookups (
-	table_index /*GPOS*/,
-	c->plan->map.get_feature_stage (table_index /*GPOS*/, justFeatureTag));
-
-    c->buffer->add_masks (posMask);
-
-    bool needPosition = false;
-
-    unsigned int glyph_count;
-
-    hb_buffer_t *copy_buffer = hb_buffer_create ();
-    bool copyBuffer = true;
-
-    c->buffer->justContext = &justContext;
-    int currentlineWidth = justContext.getWidth (c->buffer);
-    int diff = c->buffer->lineWidth - currentlineWidth;
-    bool isStretch = diff > 0;
-
-    auto &aftergsub = c->font->face->table.JTST->get_after_gsub ();
-    auto &aftergsubLookups = aftergsub.get_lookups ();
-    int aftergsubLen = aftergsubLookups.len;
-
-    auto &steps = isStretch ? c->font->face->table.JTST->get_stretch_steps ()
-			    : c->font->face->table.JTST->get_shrink_steps ();
-    unsigned int stepIndex = 0;
-
-    const auto &gsub = *c->face->table.GSUB;
-
-    while (stepIndex < steps.len &&
-	   ((isStretch && diff > 0) || (!isStretch && diff < 0)))
-    {
-      justContext.clear ();
-      auto &step = steps[stepIndex];
-      auto &lookups = step.get_lookups ();
-      int lookupLen = lookups.len;
-
-      if (lookupLen != 0)
-      {
-	if (step.isSubtitution ())
-	{
-	  if (copyBuffer)
-	  {
-	    hb_buffer_clear_contents (copy_buffer);
-	    hb_buffer_append (copy_buffer, c->buffer, 0, -1);
-	    copyBuffer = false;
-	  }
-
-	  hb_glyph_position_t *glyph_pos =
-	      hb_buffer_get_glyph_positions (copy_buffer, &glyph_count);
-
-	  bool ranLookup = false;
-	  for (int j = 0; j < lookupLen; j++)
-	  {
-	    unsigned lookup_index = lookups[j];
-	    auto *accel = gsub.get_accel (lookup_index);
-	    if (unlikely (!accel)) continue;
-	    const unsigned int table_index = 0u;
-
-	    OT::hb_ot_apply_context_t ac (table_index, c->font, c->buffer);
-	    ac.set_recurse_func (
-		OT::SubstLookup::template dispatch_recurse_func<
-		    OT::hb_ot_apply_context_t>);
-	    ac.set_lookup_index (lookup_index);
-	    ac.set_lookup_mask (global_bit_mask, false);
-	    ac.set_auto_zwj (1, false);
-	    ac.set_auto_zwnj (1, false);
-
-	    hb_ot_layout_substitute_lookup (&ac, gsub.table->get_lookup (lookup_index), *accel);
-	    ranLookup = true;
-	  }
-
-	  if (ranLookup)
-	  {
-	    justContext.justify (diff, c->buffer, glyph_pos);
-	    needPosition = true;
-	  }
-	}
-	else
-	{
-	  for (int j = 0; j < lookupLen; j++)
-	  {
-	    int lookup_index = lookups[j];
-	    for (unsigned int il = 0; il < stagelookups.len (); il++)
-	    {
-	      if (stagelookups[il].index == lookup_index)
-	      {
-		auto &lookup = (hb_ot_map_t::lookup_map_t &) stagelookups[il];
-		lookup.mask = posMask;
-		// stagelookups[il].mask = posMask;
-	      }
-	    }
-	  }
-	  hb_ot_position (c);
-	  diff = c->buffer->lineWidth - justContext.getWidth (c->buffer);
-	  copyBuffer = true;
-	  needPosition = false;
-	}
-      }
-
-      stepIndex++;
-    }
-
-    hb_buffer_destroy (copy_buffer);
-    if (needPosition)
-    {
-      for (int j = 0; j < aftergsubLen; j++)
-      {
-	unsigned lookup_index = aftergsubLookups[j];
-	auto *accel = gsub.get_accel (lookup_index);
-	if (unlikely (!accel)) continue;
-	const unsigned int table_index = 0u;
-
-	OT::hb_ot_apply_context_t ac (table_index, c->font, c->buffer);
-	ac.set_recurse_func (OT::SubstLookup::template dispatch_recurse_func<
-			     OT::hb_ot_apply_context_t>);
-	ac.set_lookup_index (lookup_index);
-	ac.set_lookup_mask (global_bit_mask, false);	
-	ac.set_auto_zwj (1, false);
-	ac.set_auto_zwnj (1, false);
-
-	hb_ot_layout_substitute_lookup (&ac, gsub.table->get_lookup (lookup_index), *accel);
-      }
-      hb_ot_position (c);
-    }
-  }
-  if (HB_DIRECTION_IS_BACKWARD (c->buffer->props.direction))
-    hb_buffer_reverse (c->buffer);
-  _hb_buffer_deallocate_gsubgpos_vars (c->buffer);
-}
-#endif
 /* Pull it all together! */
 
 static void
-hb_ot_shape_internal (hb_ot_shape_context_t *c)
+hb_ot_shape_internal (hb_ot_shape_context_t *c, const hb_justify_range_t *target)
 {
   /* Save the original direction, we use it later. */
   c->target_direction = c->buffer->props.direction;
@@ -1390,12 +1162,15 @@ hb_ot_shape_internal (hb_ot_shape_context_t *c)
 
   hb_ot_substitute_pre (c);
 #ifndef HB_NO_JUSTIFICATION
-  disableShrinkFeature (c);
+  if (target)
+    _hb_ot_justify_position (*c, *target);
+  else
 #endif
-  hb_ot_position (c);
-#ifndef HB_NO_JUSTIFICATION
-  hb_ot_justify_line (c);
-#endif
+    c->position_glyphs ();
+
+  if (HB_DIRECTION_IS_BACKWARD (c->buffer->props.direction))
+    hb_buffer_reverse (c->buffer);
+  _hb_buffer_deallocate_gsubgpos_vars (c->buffer);
   hb_ot_substitute_post (c);
 
   hb_propagate_flags (c->buffer);
@@ -1408,17 +1183,27 @@ hb_ot_shape_internal (hb_ot_shape_context_t *c)
 }
 
 hb_bool_t
+_hb_ot_shape_with_target (hb_shape_plan_t *shape_plan,
+	      hb_font_t *font,
+	      hb_buffer_t *buffer,
+	      const hb_feature_t *features,
+	      unsigned int num_features, const hb_justify_range_t *target)
+{
+  hb_ot_shape_context_t c = {&shape_plan->ot, font,	font->face,
+			     buffer,	      features, num_features};
+  hb_ot_shape_internal (&c, target);
+
+  return true;
+}
+
+hb_bool_t
 _hb_ot_shape (hb_shape_plan_t *shape_plan,
 	      hb_font_t *font,
 	      hb_buffer_t *buffer,
 	      const hb_feature_t *features,
 	      unsigned int num_features)
 {
-  hb_ot_shape_context_t c = {&shape_plan->ot, font,	font->face,
-			     buffer,	      features, num_features};
-  hb_ot_shape_internal (&c);
-
-  return true;
+  return _hb_ot_shape_with_target (shape_plan, font, buffer, features, num_features, nullptr);
 }
 
 /**

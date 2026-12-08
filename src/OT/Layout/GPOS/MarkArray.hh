@@ -34,15 +34,15 @@ struct MarkArray : Array16Of<MarkRecord>        /* Array of MarkRecords--in Cove
     if (unlikely (!found)) return_trace (false);
 
     float mark_x, mark_y, base_x, base_y;
-#ifndef HB_NO_JUSTIFICATION
     buffer->unsafe_to_break (glyph_pos, buffer->idx + 1);
+#ifndef HB_NO_JUSTIFICATION
     // VisualMetaFont
     auto infomark = buffer->cur ();
     const auto markTatweels = c->font->glyph_tatweels (infomark);
     const auto baseTatweels = c->font->glyph_tatweels (buffer->info[glyph_pos]);
     if (markTatweels.native_parameters || markTatweels.left != 0 || markTatweels.right != 0)
     {
-      if (markTatweels.native_parameters || buffer->useCallback || c->font->num_coords != 0)
+      if (markTatweels.native_parameters || c->font->use_native_positioning || c->font->num_coords != 0)
       {
 	hb_cursive_anchor_context_t anchor_context;
 	anchor_context.glyph_id = buffer->cur ().codepoint;
@@ -82,7 +82,7 @@ struct MarkArray : Array16Of<MarkRecord>        /* Array of MarkRecords--in Cove
     // VisualMetaFont
     if (baseTatweels.native_parameters || baseTatweels.left != 0 || baseTatweels.right != 0)
     {
-      if (baseTatweels.native_parameters || buffer->useCallback || c->font->num_coords != 0)
+      if (baseTatweels.native_parameters || c->font->use_native_positioning || c->font->num_coords != 0)
       {
 	hb_cursive_anchor_context_t anchor_context;
 	anchor_context.glyph_id = buffer->cur ().codepoint;
@@ -120,9 +120,10 @@ struct MarkArray : Array16Of<MarkRecord>        /* Array of MarkRecords--in Cove
       glyph_anchor.get_anchor (c, buffer->info[glyph_pos].codepoint, &base_x,
 			       &base_y);
     }
+#else
+    mark_anchor.get_anchor (c, buffer->cur ().codepoint, &mark_x, &mark_y);
+    glyph_anchor.get_anchor (c, buffer->info[glyph_pos].codepoint, &base_x, &base_y);
 #endif
-    //mark_anchor.get_anchor (c, buffer->cur().codepoint, &mark_x, &mark_y);
-    //glyph_anchor.get_anchor (c, buffer->info[glyph_pos].codepoint, &base_x, &base_y);
 
     if (HB_BUFFER_MESSAGE_MORE && c->buffer->messaging ())
     {

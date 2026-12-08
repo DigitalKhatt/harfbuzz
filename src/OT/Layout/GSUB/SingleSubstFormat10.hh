@@ -2,6 +2,9 @@
 #define OT_LAYOUT_GSUB_SINGLESUBSTFORMAT10_HH
 
 #include "Common.hh"
+#if !defined(HB_NO_JUSTIFICATION) && !defined(HB_NO_OT_SHAPE)
+#include "../../../hb-ot-layout-jtst-context.hh"
+#endif
 
 namespace OT {
 namespace Layout {
@@ -72,33 +75,8 @@ struct SingleSubstFormat10
 
     if (unlikely (index >= substitute.len)) return_trace (false);
 
-      // VisualMetaFont
-      // c->replace_glyph (substitute[index]);
-
-      // return_trace (true);
-#ifndef HB_NO_JUSTIFICATION
-    if (c->buffer->justContext != nullptr)
-    {
-      OT::JustificationContext &justContext = *c->buffer->justContext;
-      // justContext.GlyphsToExtend.push_back (c->buffer->idx);
-      justContext.Substitutes.push_back (substitute[index].substitute);
-
-      OT::GlyphExpansion expa;
-
-      expa.MinLeftTatweel = substitute[index].minLeftTatweel.to_float ();
-      expa.MaxLeftTatweel = substitute[index].maxLeftTatweel.to_float ();
-      expa.MinRightTatweel = substitute[index].minRightTatweel.to_float ();
-      expa.MaxRightTatweel = substitute[index].maxRightTatweel.to_float ();
-      expa.weight = substitute[index].weight;
-      expa.startEndLig = (StartEndLig) (substitute[index].flags & 7);
-      expa.stretchIsAbsolute = substitute[index].flags & 8;
-      expa.shrinkIsAbsolute = substitute[index].flags & 16;
-      expa.index = c->buffer->idx;
-
-      // justContext.Expansions.insert ({c->buffer->idx, expa});
-      justContext.GlyphsToExtend.push_back (expa);
-      justContext.totalWeight += expa.weight;
-    }
+#if !defined(HB_NO_JUSTIFICATION) && !defined(HB_NO_OT_SHAPE)
+    if (c->justifier) c->justifier->collect (*c, substitute[index]);
 #endif
 
     hb_substitution_context_t substitution_context;

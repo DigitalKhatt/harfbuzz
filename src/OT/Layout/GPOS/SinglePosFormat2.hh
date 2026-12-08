@@ -81,7 +81,7 @@ struct SinglePosFormat2
 #ifndef HB_NO_JUSTIFICATION
     HBUINT16 callback_values[16];
     const auto parameters = c->font->glyph_tatweels (buffer->cur());
-    if ((buffer->useCallback || parameters.native_parameters) &&
+    if ((c->font->use_native_positioning || parameters.native_parameters) &&
         (parameters.native_parameters || parameters.left != 0 || parameters.right != 0))
     {
       const unsigned length = valueFormat.get_len ();

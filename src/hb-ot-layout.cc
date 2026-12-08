@@ -53,8 +53,8 @@
 
 #include "hb-aat-layout-morx-table.hh"
 #include "hb-aat-layout-opbd-table.hh" // Just so we compile it; unused otherwise.
-#ifndef HB_NO_JUSTIFICATION
-#include "hb-ot-layout-jtst-table.hh"
+#if !defined(HB_NO_JUSTIFICATION) && !defined(HB_NO_OT_SHAPE)
+#include "hb-ot-layout-jtst-context.hh"
 #endif
 
 using OT::Layout::GSUB;
@@ -1909,6 +1909,14 @@ apply_backward (OT::hb_ot_apply_context_t *c,
   return ret;
 }
 
+static inline const OT::SubstLookup *
+complex_chain_lookup (const OT::SubstLookup &lookup)
+{
+  return lookup.effective_type () == OT::SubstLookup::SubTable::ComplexChain ? &lookup : nullptr;
+}
+static inline const OT::SubstLookup *
+complex_chain_lookup (const OT::PosLookup &) { return nullptr; }
+
 template <typename Proxy>
 static inline bool
 apply_string (OT::hb_ot_apply_context_t *c,
@@ -1924,6 +1932,20 @@ apply_string (OT::hb_ot_apply_context_t *c,
   bool ret = false;
 
   c->set_lookup_props (lookup.get_props ());
+
+  if (const auto *complex = complex_chain_lookup (lookup))
+  {
+    // Each draft subtable executes a complete pass over the previous result.
+    for (unsigned i = 0; i < subtable_count && buffer->successful; i++)
+    {
+      buffer->clear_output ();
+      buffer->idx = 0;
+      c->subtable_index = i;
+      ret |= complex->complex_chain (i).dispatch (c);
+      buffer->sync ();
+    }
+    return ret;
+  }
 
   if (likely (!lookup.is_reverse ()))
   {
@@ -1948,8 +1970,19 @@ apply_string (OT::hb_ot_apply_context_t *c,
   return ret;
 }
 
-template <typename Proxy>
-inline void hb_ot_map_t::apply (const Proxy &proxy,
+
+// Ordinary shaping uses the masks in the plan and the standard lookup executor.
+struct default_lookup_application_t
+{
+  hb_mask_t lookup_mask (unsigned, hb_mask_t mask) const { return mask; }
+  template <typename Lookup>
+  bool apply_lookup (OT::hb_ot_apply_context_t *, const Lookup &,
+                     const OT::hb_ot_layout_lookup_accelerator_t &, unsigned) const
+  { return false; }
+};
+
+template <typename Proxy, typename Application>
+inline void hb_ot_map_t::apply (const Proxy &proxy, Application &application,
 				const hb_ot_shape_plan_t *plan,
 				hb_font_t *font,
 				hb_buffer_t *buffer) const
@@ -1964,14 +1997,10 @@ inline void hb_ot_map_t::apply (const Proxy &proxy,
     const stage_map_t *stage = &stages[table_index][stage_index];
     for (; i < stage->last_lookup; i++)
     {
-#ifndef HB_NO_JUSTIFICATION
-      /* TODO hack to disable lookup during justification */
-      if (!lookups[table_index][i].mask) continue;
-#endif
-      auto &lookup = lookups[table_index][i];
-
-      unsigned int lookup_index = lookup.index;
-
+      const auto &lookup = lookups[table_index][i];
+      const unsigned lookup_index = lookup.index;
+      const hb_mask_t mask = application.lookup_mask (lookup_index, lookup.mask);
+      if (!mask) continue;
       auto *accel = proxy.accel.get_accel (lookup_index);
       if (unlikely (!accel)) continue;
 
@@ -1985,16 +2014,16 @@ inline void hb_ot_map_t::apply (const Proxy &proxy,
       if (accel->digest.may_have (c.digest))
       {
 	c.set_lookup_index (lookup_index);
-	c.set_lookup_mask (lookup.mask, false);
+	c.set_lookup_mask (mask, false);
 	c.set_auto_zwj (lookup.auto_zwj, false);
 	c.set_auto_zwnj (lookup.auto_zwnj, false);
 	c.set_random (lookup.random);
 	c.set_per_syllable (lookup.per_syllable, false);
 	/* apply_string's set_lookup_props initializes the iterators. */
 
-	apply_string<Proxy> (&c,
-			     proxy.accel.table->get_lookup (lookup_index),
-			     *accel);
+        const auto &table_lookup = proxy.accel.table->get_lookup (lookup_index);
+        if (!application.apply_lookup (&c, table_lookup, *accel, i))
+          apply_string<Proxy> (&c, table_lookup, *accel);
       }
       else if (buffer->messaging ())
 	(void) buffer->message (font, "skipped lookup %u feature '%c%c%c%c' because no glyph matches", lookup_index, HB_UNTAG (lookup.feature_tag));
@@ -2019,19 +2048,26 @@ void hb_ot_map_t::substitute (const hb_ot_shape_plan_t *plan, hb_font_t *font, h
   GSUBProxy proxy (font->face);
   if (buffer->messaging () &&
       !buffer->message (font, "start table GSUB")) return;
-  apply (proxy, plan, font, buffer);
+  default_lookup_application_t normal;
+  apply (proxy, normal, plan, font, buffer);
   if (buffer->post_gsub_func)
     buffer->post_gsub_func (buffer, font, buffer->post_gsub_data);
   if (buffer->messaging ())
     (void) buffer->message (font, "end table GSUB");
 }
 
-void hb_ot_map_t::position (const hb_ot_shape_plan_t *plan, hb_font_t *font, hb_buffer_t *buffer) const
+void hb_ot_map_t::position (const hb_ot_shape_plan_t *plan, hb_font_t *font, hb_buffer_t *buffer,
+                            OT::JustificationContext *justifier) const
 {
   GPOSProxy proxy (font->face);
   if (buffer->messaging () &&
       !buffer->message (font, "start table GPOS")) return;
-  apply (proxy, plan, font, buffer);
+  default_lookup_application_t normal;
+#if !defined(HB_NO_JUSTIFICATION) && !defined(HB_NO_OT_SHAPE)
+  if (justifier) apply (proxy, *justifier, plan, font, buffer);
+  else
+#endif
+    apply (proxy, normal, plan, font, buffer);
   if (buffer->messaging ())
     (void) buffer->message (font, "end table GPOS");
 }

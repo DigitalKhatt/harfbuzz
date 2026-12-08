@@ -1958,6 +1958,7 @@ hb_font_create_sub_font (hb_font_t *parent)
 
   font->parent = hb_font_reference (parent);
 
+  font->use_native_positioning = parent->use_native_positioning;
   font->x_scale = parent->x_scale;
   font->y_scale = parent->y_scale;
   font->x_embolden = parent->x_embolden;

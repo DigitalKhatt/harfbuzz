@@ -155,7 +155,7 @@ struct CursivePosFormat1
     const auto entryTatweels = c->font->glyph_tatweels (buffer->info[j]);
     if (exitTatweels.native_parameters || exitTatweels.left != 0 || exitTatweels.right != 0)
     {
-      if (exitTatweels.native_parameters || buffer->useCallback || c->font->num_coords != 0)
+      if (exitTatweels.native_parameters || c->font->use_native_positioning || c->font->num_coords != 0)
       {
 	hb_cursive_anchor_context_t anchor_context;
 	anchor_context.glyph_id = buffer->info[i].codepoint;
@@ -195,7 +195,7 @@ struct CursivePosFormat1
 
     if (entryTatweels.native_parameters || entryTatweels.left != 0 || entryTatweels.right != 0)
     {
-      if (entryTatweels.native_parameters || buffer->useCallback || c->font->num_coords != 0)
+      if (entryTatweels.native_parameters || c->font->use_native_positioning || c->font->num_coords != 0)
       {
 	hb_cursive_anchor_context_t anchor_context;
 	anchor_context.glyph_id = buffer->info[j].codepoint;
@@ -232,9 +232,10 @@ struct CursivePosFormat1
       (this + this_record.entryAnchor)
 	  .get_anchor (c, buffer->info[j].codepoint, &entry_x, &entry_y);
     }
+#else
+    (this + prev_record.exitAnchor).get_anchor (c, buffer->info[i].codepoint, &exit_x, &exit_y);
+    (this + this_record.entryAnchor).get_anchor (c, buffer->info[j].codepoint, &entry_x, &entry_y);
 #endif
-    //(this+prev_record.exitAnchor).get_anchor (c, buffer->info[i].codepoint, &exit_x, &exit_y);
-    //(this+this_record.entryAnchor).get_anchor (c, buffer->info[j].codepoint, &entry_x, &entry_y);
 
     hb_glyph_position_t *pos = buffer->pos;
 

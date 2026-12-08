@@ -140,10 +140,27 @@ struct hb_ot_shape_plan_t
   HB_INTERNAL void fini ();
 
   HB_INTERNAL void substitute (hb_font_t *font, hb_buffer_t *buffer) const;
-  HB_INTERNAL void position (hb_font_t *font, hb_buffer_t *buffer) const;
+  HB_INTERNAL void position (hb_font_t *font, hb_buffer_t *buffer, OT::JustificationContext *justifier) const;
+
 };
 
 struct hb_shape_plan_t;
+
+struct hb_ot_shape_context_t
+{
+  hb_ot_shape_plan_t *plan;
+  hb_font_t *font;
+  hb_face_t *face;
+  hb_buffer_t *buffer;
+  const hb_feature_t *user_features;
+  unsigned int num_user_features;
+
+  /* Transient stuff */
+  hb_direction_t target_direction;
+
+  HB_INTERNAL void position_glyphs (OT::JustificationContext *justifier = nullptr,
+                                    bool advances_only = false) const;
+};
 
 struct hb_ot_shape_planner_t
 {
