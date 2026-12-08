@@ -11,7 +11,7 @@
 #include "ExtensionSubst.hh"
 #include "ReverseChainSingleSubst.hh"
 #include "FSMSubst.hh"
-#include "ComplexChainSubst.hh"
+#include "ComplexChainLookup.hh"
 
 namespace OT {
 namespace Layout {
@@ -33,7 +33,7 @@ struct SubstLookupSubTable
   ExtensionSubst                extension;
   ReverseChainSingleSubst       reverseChainContextSingle;
   FSMSubst                      fsmSubst;
-  ComplexChainSubst             complexChain;
+  ComplexChainLookup            complexChain;
   } u;
   public:
   DEFINE_SIZE_MIN (0);

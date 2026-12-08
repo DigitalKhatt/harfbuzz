@@ -27,7 +27,7 @@ struct SubstLookup : Lookup
            ? get_subtable (0).u.extension.get_type () : get_type ();
   }
 
-  const ComplexChainSubst& complex_chain (unsigned i) const
+  const ComplexChainLookup& complex_chain (unsigned i) const
   {
     const auto& sub = get_subtable (i);
     return get_type () == SubTable::Extension
