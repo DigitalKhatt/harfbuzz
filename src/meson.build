@@ -192,6 +192,7 @@ hb_base_sources = files(
   'hb-ot-layout.cc',
   'hb-ot-layout-complex.hh',
   'hb-ot-layout-complex.cc',
+  'hb-ot-layout-complex-backlinks.cc',
   'hb-ot-layout-complex-registers.cc',
   'hb-ot-layout.hh',
   'hb-ot-map.cc',

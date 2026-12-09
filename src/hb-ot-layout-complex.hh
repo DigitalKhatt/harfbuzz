@@ -53,6 +53,91 @@ struct ComplexChainInput
   hb_vector_t<unsigned> glyphs;
 };
 
+// Both TDFA encodings commit the same opaque GSUB calls after lookahead.
+struct ComplexChainMatch
+{
+  ComplexChainMatch (ComplexChainInput& input_, const Array16Of<HBUINT16>& lookups_,
+                     unsigned start_, unsigned begin_, unsigned raw)
+    : input (input_), lookups (lookups_), start (start_), begin (begin_), inspected (raw) {}
+
+  ComplexChainInput& input;
+  const Array16Of<HBUINT16>& lookups;
+  unsigned start, begin, inspected;
+  unsigned caret = UINT_MAX, last = 0;
+  bool called = false, changed = false;
+
+  bool charge (unsigned n) const
+  {
+    auto *buffer = input.c->buffer;
+    if (unlikely (buffer->max_ops <= 0 || n >= unsigned (buffer->max_ops))) {
+      buffer->successful = false;
+      return false;
+    }
+    buffer->max_ops -= n;
+    return true;
+  }
+
+  void protect () const
+  {
+    unsigned first = begin;
+    if (first && first == start && inspected > input.glyphs[start]) --first;
+    input.c->buffer->unsafe_to_break (input.glyphs[first], inspected + 1);
+  }
+
+  bool apply (unsigned tag, unsigned raw)
+  {
+    if (tag == 0xffff) { caret = raw; return true; }
+    called = true;
+    last = hb_max (last, raw);
+    const unsigned lookup = lookups[tag];
+    // An omitted subset lookup still contributes its target to the resume.
+    if (lookup == 0xffff) return true;
+    auto *c = input.c;
+    auto *buffer = c->buffer;
+    const auto& gsub = *c->face->table.GSUB->table;
+    if (lookup >= gsub.get_lookup_count ()) return false;
+    auto type = gsub.get_lookup (lookup).effective_type ();
+    if (type != SubstLookupSubTable::Single && type != SubstLookupSubTable::Alternate) return false;
+    if (!charge (1) || !buffer->move_to (raw)) return false;
+    auto before = c->iter_context.may_skip (buffer->cur ());
+    c->recurse (lookup);
+    if (!buffer->successful) return false;
+    changed |= before != c->iter_context.may_skip (buffer->info[raw]);
+    return true;
+  }
+
+  unsigned resume ()
+  {
+    unsigned raw = 1 + (caret != UINT_MAX ? caret : called ? last : input.glyphs[start]);
+    if (changed) input.read_positions ();
+    return input.index_at (raw);
+  }
+};
+
+template <typename Machine, typename Attempt>
+static bool run_complex_chain (const Machine& machine, hb_ot_apply_context_t *c, Attempt attempt)
+{
+  ComplexChainInput input (c);
+  const auto& classes = machine.get_coverage ();
+  bool matched = false;
+  while (input.next_span ())
+    for (unsigned start = 0; start < input.glyphs.length && c->buffer->successful;) {
+      unsigned raw = input.glyphs[start];
+      if (!classes.get_class (c->buffer->info[raw].codepoint)) { ++start; continue; }
+      unsigned back = hb_min (start, unsigned (machine.maxBackup));
+      ComplexChainMatch match {input, &machine + machine.lookups, start, start - back, raw};
+      if (attempt (match, machine.backupNode[back])) {
+        matched = true;
+        start = match.resume ();
+      } else ++start;
+    }
+  if (matched && c->buffer->successful) (void) c->buffer->move_to (c->buffer->len);
+  // An earlier winner may already have committed callbacks when work runs out.
+  if (unlikely (c->buffer->in_error ()))
+    c->buffer->scratch_flags |= HB_BUFFER_SCRATCH_FLAG_COMPLEX_CHAIN_FAILED;
+  return matched;
+}
+
 } // namespace GSUB_impl
 } // namespace Layout
 } // namespace OT

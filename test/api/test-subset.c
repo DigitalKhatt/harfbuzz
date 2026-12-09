@@ -102,34 +102,30 @@ _put16 (char *p, unsigned v)
   return p;
 }
 
-/* A register lookup records one nested call per "b". Its final has a
- * history and an empty scalar-call array. Subsetting drops lookup zero and
- * renumbers the input and output glyphs, so all three references change. */
-static void
-test_subset_complex_chain_register_history (void)
+/* Both encodings call the same single substitution on each "b". Subsetting
+ * renumbers the glyphs and the nested lookup. Exercise the actual callbacks
+ * on both faces, including the second iteration of the accepting loop. */
+static hb_face_t *
+_complex_chain_face (const uint16_t *words, unsigned n, unsigned bad_offset, unsigned bad_word)
 {
-  static const uint16_t words[] = {
+  static const uint16_t prefix[] = {
     1, 0, 10, 30, 44,                                 /* GSUB header */
     1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0,     /* DFLT */
     1, 0x6361, 0x6c74, 8, 0, 1, 1,                    /* calt, lookup 1 */
     3, 8, 28, 8,                                       /* lookup list */
     1, 0, 1, 8, 1, 6, 1, 1, 1, 2,                     /* single 2 -> 3 */
     21, 0, 1, 8,                                       /* complex lookup */
-    2, 0, 1, 0,                                        /* format, slots, histories, backup */
-    0, 42, 0, 50, 0, 54, 0, 72, 0, 88, 0, 102, 0, 130, 0, 148, 0,
-    1, 2, 1, 1,                                        /* ClassDef */
-    1, 2,                                              /* local lookup 0 -> GSUB 2 */
-    2, 0, 0, 0, 1, 1, 0, 1, 1,                        /* states */
-    0, 2, 1, 1, 0, 1, 1, 1,                           /* edges */
-    2, 0, 0, 2, 0, 2, 2,                              /* program slices */
-    0, 4, 3, 0, 0, 5, 0, 0, 4, 0, 0, 5, 0, 0,        /* empty/append, copy/append */
-    2, 0xffff, 0, 0, 0, 0, 0, 0, 0,                    /* final 1 returns history 0 */
-    0, 0                                               /* scalar calls */
   };
-  char gsub[sizeof (words)];
-  for (unsigned i = 0; i < G_N_ELEMENTS (words); i++) _put16 (gsub + 2 * i, words[i]);
+  unsigned length = sizeof (prefix) + 2 * n;
+  char *gsub = g_malloc (length);
+  char *p = gsub;
+  for (unsigned i = 0; i < G_N_ELEMENTS (prefix); i++) p = _put16 (p, prefix[i]);
+  for (unsigned i = 0; i < n; i++) p = _put16 (p, words[i]);
+  if (bad_offset) _put16 (gsub + sizeof (prefix) + bad_offset, bad_word);
   hb_face_t *source = hb_face_builder_create ();
-  HB_FACE_ADD_TABLE (source, "GSUB", gsub);
+  hb_blob_t *table = hb_blob_create (gsub, length, HB_MEMORY_MODE_WRITABLE, gsub, g_free);
+  hb_face_builder_add_table (source, HB_OT_TAG_GSUB, table);
+  hb_blob_destroy (table);
   hb_face_t *base = hb_test_open_font_file ("fonts/Roboto-Regular.abc.ttf");
   hb_tag_t tags[32];
   unsigned count = G_N_ELEMENTS (tags);
@@ -145,6 +141,12 @@ test_subset_complex_chain_register_history (void)
   hb_face_destroy (source);
   source = hb_face_create (blob, 0);
   hb_blob_destroy (blob);
+  return source;
+}
+
+static void
+_check_complex_chain_subset (hb_face_t *source)
+{
   hb_subset_input_t *input = hb_subset_input_create_or_fail ();
   hb_set_add (hb_subset_input_unicode_set (input), 'b');
   hb_face_t *subset = hb_subset_or_fail (source, input);
@@ -166,6 +168,52 @@ test_subset_complex_chain_register_history (void)
   hb_face_destroy (subset);
   hb_subset_input_destroy (input);
   hb_face_destroy (source);
+}
+
+static void
+test_subset_complex_chain_register_history (void)
+{
+  static const uint16_t words[] = {
+    2, 0, 1, 0,                                        /* format, slots, histories, backup */
+    0, 42, 0, 50, 0, 54, 0, 72, 0, 88, 0, 102, 0, 130, 0, 148, 0,
+    1, 2, 1, 1,                                        /* ClassDef */
+    1, 2,                                              /* local lookup 0 -> GSUB 2 */
+    2, 0, 0, 0, 1, 1, 0, 1, 1,                        /* states */
+    0, 2, 1, 1, 0, 1, 1, 1,                           /* edges */
+    2, 0, 0, 2, 0, 2, 2,                              /* program slices */
+    0, 4, 3, 0, 0, 5, 0, 0, 4, 0, 0, 5, 0, 0,        /* empty/append, copy/append */
+    2, 0xffff, 0, 0, 0, 0, 0, 0, 0,                    /* final 1 returns history 0 */
+    0, 0                                               /* scalar calls */
+  };
+  _check_complex_chain_subset (_complex_chain_face (words, G_N_ELEMENTS (words), 0, 0));
+}
+
+static void
+test_subset_complex_chain_backlinks (void)
+{
+  static const uint16_t words[] = {
+    3, 0,                                               /* format, maxBackup */
+    0, 38, 0, 46, 0, 50, 0, 72, 0, 88, 0, 98, 0, 106, 0, 114, 0,
+    1, 2, 1, 1,                                         /* ClassDef */
+    1, 2,                                               /* local lookup 0 -> GSUB 2 */
+    2, 1, 0xffff, 0, 0, 1, 1, 0, 0, 1, 1,              /* nodes, final slot 0 on node 1 */
+    0, 2, 1, 1, 0, 1, 1, 0,                           /* both edges use row 0 */
+    1, 1, 0, 0, 1,                                     /* row needs one source slot */
+    0, 1, 0, 0,                                        /* predecessor 0, action list 0 */
+    1, 0, 0, 1,                                        /* one action in list 0 */
+    0, 1, 0                                            /* local lookup 0 */
+  };
+  _check_complex_chain_subset (_complex_chain_face (words, G_N_ELEMENTS (words), 0, 0));
+  /* Invalid final, row, predecessor, list, tag and truncated action payload. */
+  static const unsigned invalid[] = {64, 80, 102, 104, 118};
+  hb_codepoint_t glyph = 2;
+  for (unsigned i = 0; i <= G_N_ELEMENTS (invalid); i++) {
+    hb_bool_t truncated = i == G_N_ELEMENTS (invalid);
+    hb_face_t *face = _complex_chain_face (words, G_N_ELEMENTS (words) - truncated,
+                                           truncated ? 0 : invalid[i], 1);
+    g_assert_false (hb_ot_layout_lookup_would_substitute (face, 1, &glyph, 1, true));
+    hb_face_destroy (face);
+  }
 }
 
 /* A GSUB with one reverse-chaining lookup whose backtrack_count backtrack
@@ -1934,6 +1982,7 @@ main (int argc, char **argv)
   hb_test_add (test_subset_no_inf_loop);
   hb_test_add (test_subset_crash);
   hb_test_add (test_subset_complex_chain_register_history);
+  hb_test_add (test_subset_complex_chain_backlinks);
   hb_test_add (test_subset_shared_coverage_budget);
 #ifndef HB_NO_VAR
   hb_test_add (test_subset_lookup_variations);
