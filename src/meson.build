@@ -165,7 +165,7 @@ hb_base_sources = files(
   'OT/Layout/GSUB/AlternateSubst.hh',
   'OT/Layout/GSUB/ChainContextSubst.hh',
   'OT/Layout/GSUB/Common.hh',
-  'OT/Layout/GSUB/ComplexChainLookup.hh',
+  'OT/Layout/ComplexChainLookup.hh',
   'OT/Layout/GSUB/ContextSubst.hh',
   'OT/Layout/GSUB/ExtensionSubst.hh',
   'OT/Layout/GSUB/GSUB.hh',

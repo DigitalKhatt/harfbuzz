@@ -69,8 +69,20 @@ inline bool PosLookup::dispatch_recurse_func<hb_ot_apply_context_t> (hb_ot_apply
   hb_swap (c->match_positions, saved_match_positions);
 
   bool ret = false;
-  auto *accel = gpos->get_accel (lookup_index);
-  ret = accel && accel->apply (c, false);
+  if (unlikely (l.get_subtable_count () > 1 && l.effective_type () == PosLookup::SubTable::ComplexChain))
+  {
+    // Each complex subtable is a pass. A nested call starts each one at
+    // the caller's target, even if an earlier action moved the cursor.
+    const unsigned target = c->buffer->idx;
+    for (unsigned i = 0; i < l.get_subtable_count () && c->buffer->successful; i++)
+    {
+      c->buffer->idx = target; // GPOS operates in place.
+      c->subtable_index = i;
+      ret |= l.complex_chain (i).dispatch (c);
+    }
+  }
+  else if (auto *accel = gpos->get_accel (lookup_index))
+    ret = accel->apply (c, false);
 
   c->set_lookup_index (saved_lookup_index);
   c->set_lookup_props (saved_lookup_props);

@@ -3,7 +3,6 @@
 #ifndef HB_NO_OT_LAYOUT
 namespace OT {
 namespace Layout {
-namespace GSUB_impl {
 
 bool ComplexChainLookup1::would_apply (hb_would_apply_context_t *c) const
 {
@@ -41,23 +40,22 @@ bool ComplexChainLookup1::apply (hb_ot_apply_context_t *c) const
 {
   auto *buffer = c->buffer;
   if (buffer->idx >= buffer->len) return false;
-  ComplexChainInput input (c);
+  ComplexChainInput input (c, maxBackup);
   bool matched = false;
   const auto& classes = get_coverage ();
   const auto& chainNodes = ChainNode ();
-  auto& iter = c->iter_context;
   const auto& glyphs = input.glyphs;
   struct Pending { unsigned chainid, lookup, raw; };
   hb_vector_t<Pending> pending;
 
   while (input.next_span ())
   {
-    unsigned start = 0, furthest = input.first, stalls = 0;
+    unsigned start = input.start_index (), furthest = input.first, stalls = 0;
     while (start < glyphs.length && buffer->successful)
     {
       const unsigned raw = glyphs[start];
       if (!classes.get_class (buffer->info[raw].codepoint))
-      { ++start; continue; }
+      { if (input.anchored) break; ++start; continue; }
       if (raw >= furthest) { furthest = raw; stalls = 0; }
       else if (++stalls >= maxLoop)
       {
@@ -70,7 +68,7 @@ bool ComplexChainLookup1::apply (hb_ot_apply_context_t *c) const
       const unsigned begin = start - backup;
       unsigned state = backupNode[backup - minBackup], actionid = 0, inspected = raw;
       pending.shrink (0, false);
-      for (unsigned j = begin; j < glyphs.length; j++)
+      for (unsigned j = begin; input.has_position (j); j++)
       {
         if (unlikely (--buffer->max_ops <= 0)) { buffer->successful = false; return matched; }
         inspected = glyphs[j];
@@ -89,28 +87,19 @@ bool ComplexChainLookup1::apply (hb_ot_apply_context_t *c) const
         if (!node.ClassNode ().len) break;
       }
       if (unlikely (pending.in_error ())) { buffer->successful = false; return matched; }
-      if (!actionid) { ++start; continue; }
+      if (!actionid) { if (input.anchored) break; ++start; continue; }
       matched = true;
       buffer->unsafe_to_break (glyphs[begin], inspected + 1);
       unsigned reset = UINT_MAX, last = 0;
       bool called = false, eligibilityChanged = false;
-      const auto& gsub = *c->face->table.GSUB->table;
       for (const auto& action : pending) {
         if (action.chainid != actionid) continue;
         if (action.lookup == 0xffff) { reset = action.raw; continue; }
-        if (unlikely (action.lookup >= gsub.get_lookup_count ())) return matched;
-        const unsigned type = gsub.get_lookup (action.lookup).effective_type ();
-        // The draft leaves remapping following a length change unspecified.
-        if (unlikely (type != SubstLookupSubTable::Single && type != SubstLookupSubTable::Alternate))
-          return matched;
-        if (!buffer->move_to (action.raw)) return matched;
-        const auto before = iter.may_skip (buffer->cur ());
-        c->recurse (action.lookup);
-        if (unlikely (!buffer->successful)) return matched;
-        eligibilityChanged |= iter.may_skip (buffer->info[action.raw]) != before;
+        if (!input.apply_lookup (action.lookup, action.raw, eligibilityChanged)) return matched;
         last = hb_max (last, action.raw);
         called = true;
       }
+      if (input.anchored) return true;
       const unsigned resume = 1 + (reset != UINT_MAX ? reset : called ? last : raw);
       if (eligibilityChanged) input.read_positions ();
       start = input.index_at (resume);
@@ -125,6 +114,7 @@ bool ComplexChainLookup1::subset (hb_subset_context_t *c) const
   // Keep the automaton's class numbers stable as the subset renumbers glyphs.
   // The node offsets are subtable-relative and the action offsets node-relative.
   auto *s = c->serializer;
+  const auto& lookup_map = c->table_tag == HB_OT_TAG_GPOS ? c->plan->gpos_lookups : c->plan->gsub_lookups;
   const auto& chainNodes = ChainNode ();
   const unsigned numNodes = chainNodes.len;
   unsigned header = 10 + 2 * backup_node_count () + 4 * numNodes;
@@ -152,30 +142,29 @@ bool ComplexChainLookup1::subset (hb_subset_context_t *c) const
     unsigned numActions = 0;
     for (const auto& off : src.ChainAction) {
       unsigned l = (&src + off).lookup;
-      if (l == 0xffff || c->plan->gsub_lookups.has (l)) ++numActions;
+      if (l == 0xffff || lookup_map.has (l)) ++numActions;
     }
     const unsigned firstAction = 5 + 2 * numActions + 4 * numTransitions;
-    auto *node = s->allocate_size<GSUB_impl::ChainNode> (firstAction + 4 * numActions);
+    auto *node = s->allocate_size<Layout::ChainNode> (firstAction + 4 * numActions);
     if (!node) return false;
     targets[i] = reinterpret_cast<char*> (node) - reinterpret_cast<char*> (out);
     node->actionid = src.actionid;
     node->ChainAction.len = numActions;
-    auto& dest = StructAfter<GSUB_impl::ChainNode::ClassNodes> (node->ChainAction);
+    auto& dest = StructAfter<Layout::ChainNode::ClassNodes> (node->ChainAction);
     dest.len = numTransitions;
     for (unsigned j = 0; j < numTransitions; j++) dest[j] = classNodes[j];
     unsigned j = 0;
     for (const auto& off : src.ChainAction) {
       const auto& a = &src + off;
-      if (a.lookup != 0xffff && !c->plan->gsub_lookups.has (a.lookup)) continue;
+      if (a.lookup != 0xffff && !lookup_map.has (a.lookup)) continue;
       if (!s->check_assign (node->ChainAction[j], firstAction + 4 * j, HB_SERIALIZE_ERROR_OFFSET_OVERFLOW)) return false;
       auto& target = node + node->ChainAction[j++];
       target = a;
-      if (a.lookup != 0xffff) target.lookup = c->plan->gsub_lookups.get (a.lookup);
+      if (a.lookup != 0xffff) target.lookup = lookup_map.get (a.lookup);
     }
   }
   return true;
 }
-} // namespace GSUB_impl
 } // namespace Layout
 } // namespace OT
 #endif

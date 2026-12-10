@@ -3,7 +3,6 @@
 #ifndef HB_NO_OT_LAYOUT
 namespace OT {
 namespace Layout {
-namespace GSUB_impl {
 
 bool ComplexChainLookup3::apply (hb_ot_apply_context_t *c) const
 {
@@ -19,7 +18,7 @@ bool ComplexChainLookup3::apply (hb_ot_apply_context_t *c) const
     const auto& glyphs = match.input.glyphs;
     unsigned accepted = 0, slot = 0;
     trace.shrink (0, false);
-    for (unsigned j = match.begin; j < glyphs.length; ++j) {
+    for (unsigned j = match.begin; match.input.has_position (j); ++j) {
       match.inspected = glyphs[j];
       if (!match.charge (1)) return false;
       auto *e = transitions (state).bsearch (classes.get_class (buffer->info[match.inspected].codepoint));
@@ -53,7 +52,6 @@ bool ComplexChainLookup3::apply (hb_ot_apply_context_t *c) const
   });
 }
 
-} // namespace GSUB_impl
 } // namespace Layout
 } // namespace OT
 #endif

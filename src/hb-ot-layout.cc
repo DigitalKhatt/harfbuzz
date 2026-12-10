@@ -2025,14 +2025,6 @@ apply_backward (OT::hb_ot_apply_context_t *c,
   return ret;
 }
 
-static inline const OT::SubstLookup *
-complex_chain_lookup (const OT::SubstLookup &lookup)
-{
-  return lookup.effective_type () == OT::SubstLookup::SubTable::ComplexChain ? &lookup : nullptr;
-}
-static inline const OT::SubstLookup *
-complex_chain_lookup (const OT::PosLookup &) { return nullptr; }
-
 template <typename Proxy>
 static inline bool
 apply_string (OT::hb_ot_apply_context_t *c,
@@ -2061,16 +2053,16 @@ apply_string (OT::hb_ot_apply_context_t *c,
 
   c->set_lookup_props (lookup.get_props ());
 
-  if (const auto *complex = complex_chain_lookup (lookup))
+  if (lookup.effective_type () == Proxy::Lookup::SubTable::ComplexChain)
   {
     // Each draft subtable executes a complete pass over the previous result.
-    for (unsigned i = 0; i < complex->get_subtable_count () && buffer->successful; i++)
+    for (unsigned i = 0; i < lookup.get_subtable_count () && buffer->successful; i++)
     {
-      buffer->clear_output ();
+      if (!Proxy::always_inplace) buffer->clear_output ();
       buffer->idx = 0;
       c->subtable_index = i;
-      ret |= complex->complex_chain (i).dispatch (c);
-      buffer->sync ();
+      ret |= lookup.complex_chain (i).dispatch (c);
+      if (!Proxy::always_inplace) buffer->sync ();
     }
     return ret;
   }

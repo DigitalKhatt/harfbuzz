@@ -1,11 +1,10 @@
-#ifndef OT_LAYOUT_GSUB_COMPLEXCHAINLOOKUP_HH
-#define OT_LAYOUT_GSUB_COMPLEXCHAINLOOKUP_HH
+#ifndef OT_LAYOUT_COMPLEXCHAINLOOKUP_HH
+#define OT_LAYOUT_COMPLEXCHAINLOOKUP_HH
 
-#include "Common.hh"
+#include "../../hb-ot-layout-gsubgpos.hh"
 
 namespace OT {
 namespace Layout {
-namespace GSUB_impl {
 
 /* https://github.com/OpenType/opentype-layout/blob/master/proposals/complex_contextual.md */
 
@@ -33,9 +32,9 @@ struct ClassNode
 struct ChainNode
 {
   HBUINT8 actionid;
-  Array16Of<NNOffset16To<GSUB_impl::ChainAction>> ChainAction; /* numActions, ChainAction[] */
+  Array16Of<NNOffset16To<Layout::ChainAction>> ChainAction; /* numActions, ChainAction[] */
 
-  using ClassNodes = SortedArray16Of<GSUB_impl::ClassNode>;
+  using ClassNodes = SortedArray16Of<Layout::ClassNode>;
   const ClassNodes& ClassNode () const /* numTransitions, ClassNode[] */
   { return StructAfter<ClassNodes> (ChainAction); }
 
@@ -112,7 +111,7 @@ struct ComplexChainLookup1 : ComplexChainCommon<ComplexChainLookup1>
   UnsizedArrayOf<HBUINT16> backupNode;
 
   unsigned backup_node_count () const { return maxBackup - minBackup + 1; }
-  using ChainNodeOffsets = Array16Of<NNOffset32To<GSUB_impl::ChainNode>>;
+  using ChainNodeOffsets = Array16Of<NNOffset32To<Layout::ChainNode>>;
   const ChainNodeOffsets& ChainNode () const /* numNodes, ChainNode[] */
   { return StructAfter<ChainNodeOffsets> (backupNode.as_array (backup_node_count ())); }
   const OT::ClassDef& get_coverage () const { return this + ClassDef; }
@@ -203,8 +202,9 @@ struct ComplexChainMachine : ComplexChainCommon<Format>
     if (mapping.in_error () || !point_to (out->ClassDef, classes) || !classes->serialize (s, mapping.iter ())) return false;
     auto *refs = s->embed (&t + t.lookups);
     if (!point_to (out->lookups, refs)) return false;
+    const auto& lookup_map = c->table_tag == HB_OT_TAG_GPOS ? c->plan->gpos_lookups : c->plan->gsub_lookups;
     for (auto& l : refs->as_array ())
-      l = c->plan->gsub_lookups.has (l) ? c->plan->gsub_lookups.get (l) : 0xffff;
+      l = lookup_map.has (l) ? lookup_map.get (l) : 0xffff;
     return t.subset_sections (s, *out, point_to);
   }
   template <typename F> void for_each_lookup (F visit) const
@@ -445,7 +445,6 @@ struct ComplexChainLookup
     }
   }
 };
-} // namespace GSUB_impl
 } // namespace Layout
 } // namespace OT
-#endif  /* OT_LAYOUT_GSUB_COMPLEXCHAINLOOKUP_HH */
+#endif  /* OT_LAYOUT_COMPLEXCHAINLOOKUP_HH */

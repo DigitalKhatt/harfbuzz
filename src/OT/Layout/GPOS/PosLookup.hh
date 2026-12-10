@@ -21,6 +21,13 @@ struct PosLookup : Lookup
            ? get_subtable (0).u.extension.get_type () : get_type ();
   }
 
+  const ComplexChainLookup& complex_chain (unsigned i) const
+  {
+    const auto& sub = get_subtable (i);
+    return get_type () == SubTable::Extension
+           ? sub.u.extension.template get_subtable<SubTable> ().u.complexChain : sub.u.complexChain;
+  }
+
   bool is_reverse () const
   {
     return false;

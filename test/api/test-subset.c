@@ -102,35 +102,39 @@ _put16 (char *p, unsigned v)
   return p;
 }
 
-/* Both encodings call the same single substitution on each "b". Subsetting
- * renumbers the glyphs and the nested lookup. Exercise the actual callbacks
- * on both faces, including the second iteration of the accepting loop. */
+/* The complex lookup calls a single substitution or adjustment on each "b".
+ * Subsetting renumbers the glyphs and the nested lookup in its parent table. */
 static hb_face_t *
-_complex_chain_face (const uint16_t *words, unsigned n, unsigned bad_offset, unsigned bad_word)
+_complex_chain_face (hb_tag_t tag, const uint16_t *words, unsigned n, unsigned bad_offset, unsigned bad_word)
 {
   static const uint16_t prefix[] = {
-    1, 0, 10, 30, 44,                                 /* GSUB header */
+    1, 0, 10, 30, 44,                                 /* layout header */
     1, 0x4446, 0x4c54, 8, 4, 0, 0, 0xffff, 1, 0,     /* DFLT */
     1, 0x6361, 0x6c74, 8, 0, 1, 1,                    /* calt, lookup 1 */
-    3, 8, 28, 8,                                       /* lookup list */
-    1, 0, 1, 8, 1, 6, 1, 1, 1, 2,                     /* single 2 -> 3 */
-    21, 0, 1, 8,                                       /* complex lookup */
+    3, 8, 30, 8,                                       /* lookup 2 aliases lookup 0 */
   };
-  unsigned length = sizeof (prefix) + 2 * n;
-  char *gsub = g_malloc (length);
-  char *p = gsub;
+  static const uint16_t subst[] = {1, 0, 1, 8, 1, 6, 1, 1, 1, 2, 0}; /* 2 -> 3, one pad word */
+  static const uint16_t pos[]   = {1, 0, 1, 8, 1, 8, 4, 37, 1, 1, 2}; /* gid 2, xAdvance +37 */
+  static const uint16_t complex[] = {21, 0, 1, 8};
+  const uint16_t *single = tag == HB_OT_TAG_GPOS ? pos : subst;
+  unsigned length = sizeof (prefix) + sizeof (subst) + sizeof (complex) + 2 * n;
+  char *data = g_malloc (length);
+  char *p = data;
   for (unsigned i = 0; i < G_N_ELEMENTS (prefix); i++) p = _put16 (p, prefix[i]);
+  for (unsigned i = 0; i < G_N_ELEMENTS (subst); i++) p = _put16 (p, single[i]);
+  for (unsigned i = 0; i < G_N_ELEMENTS (complex); i++) p = _put16 (p, complex[i]);
+  char *subtable = p;
   for (unsigned i = 0; i < n; i++) p = _put16 (p, words[i]);
-  if (bad_offset) _put16 (gsub + sizeof (prefix) + bad_offset, bad_word);
+  if (bad_offset) _put16 (subtable + bad_offset, bad_word);
   hb_face_t *source = hb_face_builder_create ();
-  hb_blob_t *table = hb_blob_create (gsub, length, HB_MEMORY_MODE_WRITABLE, gsub, g_free);
-  hb_face_builder_add_table (source, HB_OT_TAG_GSUB, table);
+  hb_blob_t *table = hb_blob_create (data, length, HB_MEMORY_MODE_WRITABLE, data, g_free);
+  hb_face_builder_add_table (source, tag, table);
   hb_blob_destroy (table);
   hb_face_t *base = hb_test_open_font_file ("fonts/Roboto-Regular.abc.ttf");
   hb_tag_t tags[32];
   unsigned count = G_N_ELEMENTS (tags);
   hb_face_get_table_tags (base, 0, &count, tags);
-  for (unsigned i = 0; i < count; i++) if (tags[i] != HB_TAG ('G','S','U','B'))
+  for (unsigned i = 0; i < count; i++) if (tags[i] != tag)
   {
     hb_blob_t *table = hb_face_reference_table (base, tags[i]);
     hb_face_builder_add_table (source, tags[i], table);
@@ -145,8 +149,9 @@ _complex_chain_face (const uint16_t *words, unsigned n, unsigned bad_offset, uns
 }
 
 static void
-_check_complex_chain_subset (hb_face_t *source)
+_check_complex_chain_subset (hb_tag_t tag, const uint16_t *words, unsigned word_count)
 {
+  hb_face_t *source = _complex_chain_face (tag, words, word_count, 0, 0);
   hb_subset_input_t *input = hb_subset_input_create_or_fail ();
   hb_set_add (hb_subset_input_unicode_set (input), 'b');
   hb_face_t *subset = hb_subset_or_fail (source, input);
@@ -161,13 +166,34 @@ _check_complex_chain_subset (hb_face_t *source)
     unsigned n;
     const hb_glyph_info_t *info = hb_buffer_get_glyph_infos (buffer, &n);
     g_assert_cmpuint (n, ==, 2);
-    for (unsigned j = 0; j < n; j++) g_assert_cmpuint (info[j].codepoint, ==, i ? 2u : 3u);
+    if (tag == HB_OT_TAG_GPOS) {
+      const hb_glyph_position_t *positions = hb_buffer_get_glyph_positions (buffer, NULL);
+      hb_codepoint_t gid;
+      g_assert_true (hb_font_get_nominal_glyph (font, 'b', &gid));
+      for (unsigned j = 0; j < n; j++) {
+        g_assert_cmpuint (info[j].codepoint, ==, gid);
+        g_assert_cmpint (positions[j].x_advance, ==, hb_font_get_glyph_h_advance (font, gid) + 37);
+      }
+    } else
+      for (unsigned j = 0; j < n; j++) g_assert_cmpuint (info[j].codepoint, ==, i ? 2u : 3u);
     hb_buffer_destroy (buffer);
     hb_font_destroy (font);
   }
   hb_face_destroy (subset);
   hb_subset_input_destroy (input);
   hb_face_destroy (source);
+}
+
+static void
+test_subset_complex_chain_draft (void)
+{
+  static const uint16_t words[] = {
+    1, 20, 0, 0x0800, 0, 2, 0, 28, 0, 37,          /* header, offsets to two nodes */
+    1, 2, 1, 1,                                     /* gid 2 belongs to class 1 */
+    0, 0, 0x0100, 0x0100, 0x0101, 1, 7, 0, 0x0100, 2 /* class 1 accepts, call lookup 2 */
+  };
+  _check_complex_chain_subset (HB_OT_TAG_GSUB, words, G_N_ELEMENTS (words));
+  _check_complex_chain_subset (HB_OT_TAG_GPOS, words, G_N_ELEMENTS (words));
 }
 
 static void
@@ -185,7 +211,8 @@ test_subset_complex_chain_register_history (void)
     2, 0xffff, 0, 0, 0, 0, 0, 0, 0,                    /* final 1 returns history 0 */
     0, 0                                               /* scalar calls */
   };
-  _check_complex_chain_subset (_complex_chain_face (words, G_N_ELEMENTS (words), 0, 0));
+  _check_complex_chain_subset (HB_OT_TAG_GSUB, words, G_N_ELEMENTS (words));
+  _check_complex_chain_subset (HB_OT_TAG_GPOS, words, G_N_ELEMENTS (words));
 }
 
 static void
@@ -203,13 +230,14 @@ test_subset_complex_chain_backlinks (void)
     1, 0, 0, 1,                                        /* one action in list 0 */
     0, 1, 0                                            /* local lookup 0 */
   };
-  _check_complex_chain_subset (_complex_chain_face (words, G_N_ELEMENTS (words), 0, 0));
+  _check_complex_chain_subset (HB_OT_TAG_GSUB, words, G_N_ELEMENTS (words));
+  _check_complex_chain_subset (HB_OT_TAG_GPOS, words, G_N_ELEMENTS (words));
   /* Invalid final, row, predecessor, list, tag and truncated action payload. */
   static const unsigned invalid[] = {64, 80, 102, 104, 118};
   hb_codepoint_t glyph = 2;
   for (unsigned i = 0; i <= G_N_ELEMENTS (invalid); i++) {
     hb_bool_t truncated = i == G_N_ELEMENTS (invalid);
-    hb_face_t *face = _complex_chain_face (words, G_N_ELEMENTS (words) - truncated,
+    hb_face_t *face = _complex_chain_face (HB_OT_TAG_GSUB, words, G_N_ELEMENTS (words) - truncated,
                                            truncated ? 0 : invalid[i], 1);
     g_assert_false (hb_ot_layout_lookup_would_substitute (face, 1, &glyph, 1, true));
     hb_face_destroy (face);
@@ -1981,6 +2009,7 @@ main (int argc, char **argv)
   hb_test_add (test_subset_32_tables);
   hb_test_add (test_subset_no_inf_loop);
   hb_test_add (test_subset_crash);
+  hb_test_add (test_subset_complex_chain_draft);
   hb_test_add (test_subset_complex_chain_register_history);
   hb_test_add (test_subset_complex_chain_backlinks);
   hb_test_add (test_subset_shared_coverage_budget);

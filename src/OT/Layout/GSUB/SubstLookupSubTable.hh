@@ -11,7 +11,7 @@
 #include "ExtensionSubst.hh"
 #include "ReverseChainSingleSubst.hh"
 #include "FSMSubst.hh"
-#include "ComplexChainLookup.hh"
+#include "../ComplexChainLookup.hh"
 
 namespace OT {
 namespace Layout {

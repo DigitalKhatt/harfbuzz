@@ -11,6 +11,7 @@
 #include "ChainContextPos.hh"
 #include "ExtensionPos.hh"
 #include "FSMPos.hh"
+#include "../ComplexChainLookup.hh"
 
 namespace OT {
 namespace Layout {
@@ -32,6 +33,7 @@ struct PosLookupSubTable
     ChainContext        = 8,
     Extension           = 9,
     FSM                 = 20,
+    ComplexChain        = 21,
   };
 
   template <typename context_t, typename ...Ts>
@@ -49,6 +51,7 @@ struct PosLookupSubTable
     case ChainContext:          hb_barrier (); return_trace (u.chainContext.dispatch (c, std::forward<Ts> (ds)...));
     case Extension:             hb_barrier (); return_trace (u.extension.dispatch (c, std::forward<Ts> (ds)...));
     case FSM:                   hb_barrier (); return_trace (u.fsmPos.dispatch (c, std::forward<Ts> (ds)...));
+    case ComplexChain:          hb_barrier (); return_trace (u.complexChain.dispatch (c, std::forward<Ts> (ds)...));
     default:                    return_trace (c->default_return_value ());
     }
   }
@@ -71,6 +74,7 @@ struct PosLookupSubTable
   ChainContextPos       chainContext;
   ExtensionPos          extension;
   FSMPos                fsmPos;
+  ComplexChainLookup    complexChain;
   } u;
   public:
   DEFINE_SIZE_MIN (0);
