@@ -106,9 +106,9 @@ propagate_attachment_offsets (hb_buffer_t *buffer,
   }
   else /*if (type & GPOS_impl::ATTACH_TYPE_MARK)*/
   {
-    if ((type & GPOS_impl::ATTACH_TYPE_LATE_CROSS_OFFSET) || HB_DIRECTION_IS_HORIZONTAL (direction))
+    if (HB_DIRECTION_IS_HORIZONTAL (direction))
       pos[i].x_offset = hb_saturate_add (pos[i].x_offset, pos[j].x_offset);
-    if ((type & GPOS_impl::ATTACH_TYPE_LATE_CROSS_OFFSET) || !HB_DIRECTION_IS_HORIZONTAL (direction))
+    else
       pos[i].y_offset = hb_saturate_add (pos[i].y_offset, pos[j].y_offset);
 
     // i is the position of the mark; j is the base.
